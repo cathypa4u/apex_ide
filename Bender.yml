@@ -1,0 +1,76 @@
+package:
+  name: apex_magia_snax_tile
+  authors:
+    - "APEX-LLM Architecture Team"
+
+dependencies:
+  common_cells:       { git: "https://github.com/pulp-platform/common_cells.git",       version: "1.38.0" }
+  fpnew:              { git: "https://github.com/pulp-platform/cvfpu.git",              rev: "pulp-v0.2.3" }
+  spatz_vpu:          { git: "https://github.com/pulp-platform/spatz_vpu.git",          rev: "main" }
+  obi:                { git: "https://github.com/pulp-platform/obi.git",                rev: "528dc65303d5ffb02fbc254324c6b53eac0dd6e5" }
+  axi:                { git: "https://github.com/pulp-platform/axi.git",                version: "0.39.5" }
+  register_interface: { git: "https://github.com/pulp-platform/register_interface.git", version: "0.4.7" }
+  floo_noc:           { git: "https://github.com/FondazioneChipsIT/FlooNoC.git",        rev: "f3db5e76a5461f590e743e2583f1607ecbabc24e" }
+
+sources:
+  # 1. Generated SSOT Configuration & Standardized FU Socket Packages
+  - rtl/generated/apex_hybrid_cfg_pkg.sv
+  - rtl/ctrl/apex_fu_socket_pkg.sv
+  - rtl/ctrl/apex_cmd_pkg.sv
+  - rtl/gemm/apex_gemm_pkg.sv
+  - rtl/decompressor/generated_ip_pkg.sv
+
+  # 2. Shared L1 TCDM Superbank Xbar & SoA Scale SRAM
+  - rtl/apex_tcdm_superbank_xbar.sv
+  - rtl/apex_scale_sram.sv
+
+  # 3. FU0: APEX-GEMM Block-DPE (8x4x32x8 = 16.38 TOPS @ 1 GHz)
+  - rtl/gemm/apex_snax_shadow_csr.sv
+  - rtl/gemm/apex_blk_dpe_unit.sv
+  - rtl/gemm/apex_gemm_dpe_array.sv
+  - rtl/gemm/apex_gemm_dpe_tile_wrapper.sv
+
+  # 4. FU1: APEX-xDMA (11-Fmt MXFP Decompressor + Macro 2D Reshuffler)
+  - rtl/decompressor/elastic_fifo.sv
+  - rtl/decompressor/blk_meta_delta_dec.sv
+  - rtl/decompressor/switchable_weight_canon_core.sv
+  - rtl/decompressor/decoder_cluster_top.sv
+  - rtl/decompressor/axi_dma_rr_fetcher.sv
+  - rtl/decompressor/axi_decoder_cluster_top.sv
+  - rtl/decompressor/scalable_axi_decoder_array_top.sv
+  - rtl/apex_mxfp11_decompressor.sv
+  - rtl/apex_macro_reshuffler.sv
+  - rtl/apex_xdma_axi4_burst_mover.sv
+  - rtl/apex_xdma_reshuffler_shell.sv
+
+  # 5. FU2 & FU3: APEX-VPU (Mode-B SSR + LUT) & RVV-CC (Mode-A CV32 + Spatz-VPU, No FP64)
+  - rtl/apex_micro_reshuffler.sv
+  - rtl/apex_spatz_vlsu_streamer.sv
+  - rtl/apex_spatz32_lut_hook.sv
+  - rtl/apex_bypass_c_packer.sv
+  - rtl/apex_fused_epilogue_pipe.sv
+  - rtl/wrappers/apex_rvv_cc_hci_wide_adapter.sv
+  - rtl/wrappers/apex_rvv_cc_wrapper.sv
+
+  # 6. Standardized FU Socket Wrappers & Config-Driven Tile Top
+  - rtl/wrappers/apex_fu_gemm_socket_wrap.sv
+  - rtl/wrappers/apex_fu_xdma_socket_wrap.sv
+  - rtl/wrappers/apex_fu_vpu_socket_wrap.sv
+  - rtl/wrappers/apex_fu_rvv_cc_socket_wrap.sv
+  - rtl/apex_hybrid_tile_top.sv
+
+  # 7. APEX-CMD v38 4-Way Split-Queue Control Plane & Multi-Tile Mesh
+  - rtl/ctrl/apex_cmd_sequencer.sv
+  - rtl/ctrl/apex_cmd_fetcher.sv
+  - rtl/ctrl/apex_cmd_to_fu_bridge.sv
+  - rtl/ctrl/apex_shared_icache.sv
+  - rtl/ctrl/apex_cvxif_spatz_adapter.sv
+  - rtl/ctrl/apex_ventaglio_sparse_unit.sv
+  - rtl/ctrl/apex_kv_compressor.sv
+  - rtl/ctrl/apex_event_unit.sv
+  - rtl/ctrl/apex_obi_demux.sv
+  - rtl/ctrl/apex_rvv_cc_core.sv
+  - rtl/apex_hybrid_tile_upstream_top.sv
+  - rtl/wrappers/apex_magia_tile_wrapper.sv
+  - rtl/mesh/apex_fractal_sync_tree.sv
+  - rtl/mesh/apex_multitile_mesh_top.sv

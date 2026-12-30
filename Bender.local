@@ -1,0 +1,10 @@
+# Clean 3-Zone Transitive Dependency Pins (Zero magia_tile / ibex / iDMA fork conflicts)
+overrides:
+  common_cells:       { git: "https://github.com/pulp-platform/common_cells.git",       version: "1.38.0" }
+  axi:                { git: "https://github.com/pulp-platform/axi.git",                version: "0.39.5" }
+  fpnew:              { git: "https://github.com/pulp-platform/cvfpu.git",              rev: "pulp-v0.2.3" }
+  floo_noc:           { git: "https://github.com/FondazioneChipsIT/FlooNoC.git",        rev: "f3db5e76a5461f590e743e2583f1607ecbabc24e" }
+  spatz_vpu:          { git: "https://github.com/pulp-platform/spatz_vpu.git",          rev: "main" }
+  register_interface: { git: "https://github.com/pulp-platform/register_interface.git", version: "0.4.7" }
+  obi:                { git: "https://github.com/pulp-platform/obi.git",                rev: "528dc65303d5ffb02fbc254324c6b53eac0dd6e5" }
+  axi_riscv_atomics:  { git: "https://github.com/pulp-platform/axi_riscv_atomics.git",  version: "0.7.0" }
