@@ -1,0 +1,27 @@
+# Build & simulation artifacts
+obj_dir_*/
+build/*.flist
+build/fw_*.elf
+build/fw_*.bin
+build/fw_*.hex
+build/fw_*.dis
+build/prof_*
+build/test_*
+build/*.o
+syn/work/
+
+# Bender managed dependencies
+.bender/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local tools & OS files
+third_party/tools/
+.DS_Store
+*.vcd
+*.fst
+*.log

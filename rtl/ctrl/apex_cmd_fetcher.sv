@@ -138,18 +138,34 @@ module apex_cmd_fetcher #(
     end
   end
 
-  // Priority-safe barrier reservation across all 4 FU lanes (supports 4-way simultaneous issue!)
+  // 8-bit Age Ordering for Barrier Credits (prevents younger waiters stealing a slot!)
+  logic [7:0]         fetch_seq_q;
+  logic [7:0]         q_seq_q [0:3][0:SPLIT_Q_DEPTH-1];
+
+  // Priority-safe, age-ordered barrier reservation across all 4 FU lanes
   always_comb begin
     logic [3:0] rem_bar [0:3];
     for (int b = 0; b < 4; b++) begin
       rem_bar[b]         = bar_cnt_q[b];
       bar_consume_cnt[b] = 4'd0;
     end
-    for (int f = 0; f < 4; f++) begin
+    for (int f_idx = 0; f_idx < 4; f_idx++) begin
+      int  f;
       logic ok;
+      f  = (f_idx == 2) ? 3 : ((f_idx == 3) ? 2 : f_idx);
       ok = 1'b1;
       for (int b = 0; b < 4; b++) begin
-        if (lane_wait_mask[f][b] && (rem_bar[b] == 4'd0)) ok = 1'b0;
+        if (lane_wait_mask[f][b]) begin
+          if (rem_bar[b] == 4'd0) ok = 1'b0;
+          // Do not steal barrier b from a strictly older waiter in another lane
+          for (int g = 0; g < 4; g++) begin
+            if ((g != f) && !q_empty_v[g] && lane_wait_mask[g][b]) begin
+              if ($signed(q_seq_q[g][q_rptr_q[g]] - q_seq_q[f][q_rptr_q[f]]) < 0) begin
+                ok = 1'b0;
+              end
+            end
+          end
+        end
       end
       lane_cred_ok_v[f] = ok;
       lane_valid_v[f]   = !q_empty_v[f] && ok;
@@ -216,6 +232,7 @@ module apex_cmd_fetcher #(
       fetch_pending_q      <= 1'b0;
       cmd_buf_valid_q      <= 1'b0;
       cmd_buf_q            <= 256'd0;
+      fetch_seq_q          <= 8'd0;
       perf_ring_fetches_o  <= 32'd0;
       perf_credit_stalls_o <= 32'd0;
       for (int b = 0; b < NUM_BARRIERS; b++) bar_cnt_q[b] <= 4'd0;
@@ -223,7 +240,10 @@ module apex_cmd_fetcher #(
         q_wptr_q[f] <= '0;
         q_rptr_q[f] <= '0;
         q_cnt_q[f]  <= '0;
-        for (int d = 0; d < SPLIT_Q_DEPTH; d++) q_cmd_q[f][d] <= 256'd0;
+        for (int d = 0; d < SPLIT_Q_DEPTH; d++) begin
+          q_cmd_q[f][d] <= 256'd0;
+          q_seq_q[f][d] <= 8'd0;
+        end
       end
     end else begin
       // Update 8-Slot Barrier Counters (slots 0..3: FU done pulses - simultaneous consumers)
@@ -233,10 +253,12 @@ module apex_cmd_fetcher #(
         bar_cnt_q[b] <= (nxt > 5'd15) ? 4'd15 : nxt[3:0];
       end
 
-      // Per-FU Split Queue Push/Pop
+      // Per-FU Split Queue Push/Pop (latch monotonic age seq_id)
+      if (|q_push_v) fetch_seq_q <= fetch_seq_q + 8'd1;
       for (int f = 0; f < 4; f++) begin
         if (q_push_v[f]) begin
           q_cmd_q[f][q_wptr_q[f]] <= seq_out_cmd;
+          q_seq_q[f][q_wptr_q[f]] <= fetch_seq_q;
           q_wptr_q[f]             <= q_wptr_q[f] + 1'b1;
         end
         if (q_pop_v[f]) begin
@@ -259,6 +281,7 @@ module apex_cmd_fetcher #(
             tail_ptr_q      <= 16'd0;
             fetch_pending_q <= 1'b0;
             cmd_buf_valid_q <= 1'b0;
+            fetch_seq_q     <= 8'd0;
             for (int b = 0; b < NUM_BARRIERS; b++) bar_cnt_q[b] <= 4'd0;
             for (int f = 0; f < 4; f++) begin
               q_wptr_q[f] <= '0;

@@ -45,6 +45,13 @@ packages:
     source:
       Git: https://github.com/pulp-platform/common_verification.git
     dependencies: []
+  event_unit_flex:
+    revision: d0d2b0e664dbd8dab6960f1e0cd77adb884fa0eb
+    version: null
+    source:
+      Git: https://github.com/pulp-platform/event_unit_flex.git
+    dependencies:
+    - common_cells
   floo_noc:
     revision: f3db5e76a5461f590e743e2583f1607ecbabc24e
     version: null
@@ -79,6 +86,12 @@ packages:
       Git: https://github.com/pulp-platform/fpu_div_sqrt_mvp.git
     dependencies:
     - common_cells
+  fractal_sync:
+    revision: df8e21b7e2b0e2d3198bf44a60b4ca67c334bcc2
+    version: null
+    source:
+      Git: https://github.com/VictorIsachi/fractal_sync.git
+    dependencies: []
   idma:
     revision: 28a36e5e07705549e59fc33db96ab681bc1ca88e
     version: 0.6.5

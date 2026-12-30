@@ -327,6 +327,23 @@ int main(int argc, char** argv) {
         delete top;
         return 0;
     }
+    if (loaded_hex && top->fw_status_o == 0xA038CAFEu) {
+        uint32_t cs = top->bench_res0_o, cc = top->bench_res1_o;
+        double sp = (cc > 0) ? ((double)cs / cc - 1.0) * 100.0 : 0.0;
+        std::cout << "=======================================================================\n";
+        std::cout << " [RVV-CC MIXED PASS] Mode-A RVV-CC || Mode-B APEX-VPU Concurrent\n";
+        std::cout << "-----------------------------------------------------------------------\n";
+        std::cout << "  Total Simulation Cycles    : " << cyc << " cycles\n";
+        std::cout << "  Serialized (B -> A)        : " << cs << " cycles\n";
+        std::cout << "  Concurrent APEX-CMD (B||A) : " << cc << " cycles ("
+                  << std::fixed << std::setprecision(1) << (sp >= 0 ? "+" : "") << sp << "%)\n";
+        std::cout << "  Superbank TCDM Conflicts   : " << top->perf_tcdm_conflicts_o << "\n";
+        std::cout << "=======================================================================\n";
+        std::fflush(stdout);
+        assert(top->fw_done_o && cs > 0 && cc > 0 && "RVV-CC mixed benchmark failed!");
+        delete top;
+        return 0;
+    }
     if (loaded_hex && ((top->fw_status_o & 0xFFFF0000u) == 0xA0410000u)) {
         uint32_t sw64 = top->bench_res0_o, vt64 = top->bench_res1_o;
         uint32_t sw128 = top->bench_res2_o, vt128 = top->bench_res3_o;

@@ -126,26 +126,26 @@ static inline uint32_t build_mlir_naive_ring(apex_cmd_256_t* ring) {
     mlir_emit_xdma(ring, &n, 0x81000000U, 0x4800U, 16U, 0U, 0x0U); // %wq
     mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1800U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %q
     mlir_emit_xdma(ring, &n, 0x81002000U, 0x4800U, 16U, 0U, 0x0U); // %wk
-    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1C00U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %k
+    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1C00U, 64U, 128U, 4U, 0U, 0U, 0x2U); // %k
     mlir_emit_xdma(ring, &n, 0x81004000U, 0x4800U, 16U, 0U, 0x0U); // %wv
-    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x2000U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %v
+    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x2000U, 64U, 128U, 4U, 0U, 0U, 0x2U); // %v
     mlir_emit_rvv (ring, &n, 0x1800U, 16U, 0U, 0x1U); // %q_rope
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2800U, 8U, 0U, 0x1U); // %kv_q
     mlir_emit_xdma(ring, &n, 0x82000000U, 0x2800U, 8U, 15U, 0x4U); // %kv_wb
-    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x2C00U, 32U, 64U, 4U, 0U, 0U, 0x9U); // %s0
+    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x2C00U, 32U, 64U, 4U, 0U, 0U, 0x8U); // %s0
     mlir_emit_vpu (ring, &n, 0x2C00U, 0x3000U, 4U, 0U, 0x1U); // %p0
-    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 32U, 64U, 4U, 0U, 0U, 0x9U); // %s1
+    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 32U, 64U, 4U, 0U, 0U, 0x0U); // %s1
     mlir_emit_vpu (ring, &n, 0x3400U, 0x3800U, 4U, 0U, 0x1U); // %p1
-    mlir_emit_gemm(ring, &n, 0x3000U, 0x2000U, 0x3C00U, 32U, 128U, 2U, 0U, 0U, 0x5U); // %o0
-    mlir_emit_gemm(ring, &n, 0x3800U, 0x2000U, 0x1000U, 32U, 128U, 2U, 0U, 0U, 0x5U); // %o1
+    mlir_emit_gemm(ring, &n, 0x3000U, 0x2000U, 0x3C00U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o0
+    mlir_emit_gemm(ring, &n, 0x3800U, 0x2000U, 0x1000U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o1
     mlir_emit_xdma(ring, &n, 0x81006000U, 0x4000U, 16U, 0U, 0x0U); // %wo
-    mlir_emit_gemm(ring, &n, 0x3C00U, 0x4000U, 0x1400U, 64U, 128U, 4U, 0U, 0U, 0x3U); // %o_proj
+    mlir_emit_gemm(ring, &n, 0x3C00U, 0x4000U, 0x1400U, 64U, 128U, 4U, 0U, 0U, 0x2U); // %o_proj
     mlir_emit_vpu (ring, &n, 0x1400U, 0x1800U, 8U, 1U, 0x1U); // %post_n
     mlir_emit_xdma(ring, &n, 0x81008000U, 0x4800U, 16U, 0U, 0x0U); // %w_gate
     mlir_emit_gemm(ring, &n, 0x1800U, 0x4800U, 0x1C00U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %gate
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2000U, 8U, 2U, 0x1U); // %swig0
     mlir_emit_xdma(ring, &n, 0x8100A000U, 0x4000U, 16U, 0U, 0x0U); // %w_up
-    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %up
+    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 64U, 128U, 4U, 0U, 0U, 0x2U); // %up
     mlir_emit_vpu (ring, &n, 0x2400U, 0x2800U, 8U, 2U, 0x1U); // %swig1
     mlir_emit_xdma(ring, &n, 0x81010000U, 0x4800U, 16U, 0U, 0x0U); // %w_dn0
     mlir_emit_gemm(ring, &n, 0x2000U, 0x4800U, 0x2C00U, 64U, 128U, 4U, 0U, 0U, 0x6U); // %dn0
@@ -157,18 +157,18 @@ static inline uint32_t build_mlir_naive_ring(apex_cmd_256_t* ring) {
 static inline uint32_t build_mlir_opt_ring(apex_cmd_256_t* ring) {
     uint32_t n = 0;
     mlir_emit_vpu (ring, &n, 0x0000U, 0x1400U, 16U, 1U, 0x0U); // %norm_x
-    mlir_emit_xdma(ring, &n, 0x81000000U, 0x4800U, 16U, 0U, 0x4U); // %wq
-    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1800U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %q
-    mlir_emit_xdma(ring, &n, 0x81002000U, 0x4800U, 16U, 0U, 0x4U); // %wk
+    mlir_emit_xdma(ring, &n, 0x81000000U, 0x4800U, 16U, 0U, 0x0U); // %wq
+    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1800U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %q
+    mlir_emit_xdma(ring, &n, 0x81002000U, 0x4800U, 16U, 0U, 0x0U); // %wk
     mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1C00U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %k
-    mlir_emit_xdma(ring, &n, 0x81004000U, 0x4800U, 16U, 0U, 0x4U); // %wv
+    mlir_emit_xdma(ring, &n, 0x81004000U, 0x4800U, 16U, 0U, 0x0U); // %wv
     mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x2000U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %v
     mlir_emit_rvv (ring, &n, 0x1800U, 16U, 0U, 0x1U); // %q_rope
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2800U, 8U, 0U, 0x1U); // %kv_q
     mlir_emit_xdma(ring, &n, 0x82000000U, 0x2800U, 8U, 3U, 0x4U); // %kv_wb
     mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x2C00U, 32U, 64U, 4U, 0U, 1U, 0x8U); // %s0
     mlir_emit_vpu (ring, &n, 0x2C00U, 0x3000U, 4U, 0U, 0x0U); // %p0
-    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 32U, 64U, 4U, 0U, 1U, 0x8U); // %s1
+    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 32U, 64U, 4U, 0U, 1U, 0x0U); // %s1
     mlir_emit_vpu (ring, &n, 0x3400U, 0x3800U, 4U, 0U, 0x0U); // %p1
     mlir_emit_gemm(ring, &n, 0x3000U, 0x2000U, 0x3C00U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o0
     mlir_emit_gemm(ring, &n, 0x3800U, 0x2000U, 0x1000U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o1
@@ -179,30 +179,30 @@ static inline uint32_t build_mlir_opt_ring(apex_cmd_256_t* ring) {
     mlir_emit_gemm(ring, &n, 0x1800U, 0x4800U, 0x1C00U, 64U, 128U, 4U, 1U, 1U, 0x4U); // %gate
     mlir_emit_xdma(ring, &n, 0x8100A000U, 0x4000U, 16U, 0U, 0x0U); // %w_up
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2000U, 8U, 2U, 0x0U); // %swig0
-    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 64U, 128U, 4U, 1U, 1U, 0x4U); // %up
+    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 64U, 128U, 4U, 1U, 1U, 0x0U); // %up
     mlir_emit_xdma(ring, &n, 0x81010000U, 0x4800U, 16U, 0U, 0x0U); // %w_dn0
     mlir_emit_vpu (ring, &n, 0x2400U, 0x2800U, 8U, 2U, 0x0U); // %swig1
     mlir_emit_gemm(ring, &n, 0x2000U, 0x4800U, 0x2C00U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %dn0
-    mlir_emit_xdma(ring, &n, 0x81012000U, 0x4800U, 16U, 0U, 0x4U); // %w_dn1
-    mlir_emit_gemm(ring, &n, 0x2800U, 0x4800U, 0x3000U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %dn1
+    mlir_emit_xdma(ring, &n, 0x81012000U, 0x4800U, 16U, 0U, 0x0U); // %w_dn1
+    mlir_emit_gemm(ring, &n, 0x2800U, 0x4800U, 0x3000U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %dn1
     return n;
 }
 
 static inline uint32_t build_mlir_decode_opt_ring(apex_cmd_256_t* ring) {
     uint32_t n = 0;
     mlir_emit_vpu (ring, &n, 0x0000U, 0x1400U, 8U, 1U, 0x0U); // %norm_x
-    mlir_emit_xdma(ring, &n, 0x81000000U, 0x4800U, 8U, 2U, 0x4U); // %wq
-    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1800U, 4U, 128U, 2U, 1U, 0U, 0x0U); // %q
-    mlir_emit_xdma(ring, &n, 0x81002000U, 0x4800U, 8U, 2U, 0x4U); // %wk
+    mlir_emit_xdma(ring, &n, 0x81000000U, 0x4800U, 8U, 2U, 0x0U); // %wq
+    mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1800U, 4U, 128U, 2U, 1U, 0U, 0x4U); // %q
+    mlir_emit_xdma(ring, &n, 0x81002000U, 0x4800U, 8U, 2U, 0x0U); // %wk
     mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x1C00U, 4U, 128U, 2U, 1U, 0U, 0x0U); // %k
-    mlir_emit_xdma(ring, &n, 0x81004000U, 0x4800U, 8U, 2U, 0x4U); // %wv
+    mlir_emit_xdma(ring, &n, 0x81004000U, 0x4800U, 8U, 2U, 0x0U); // %wv
     mlir_emit_gemm(ring, &n, 0x1400U, 0x4800U, 0x2000U, 4U, 128U, 2U, 1U, 0U, 0x0U); // %v
     mlir_emit_rvv (ring, &n, 0x1800U, 4U, 0U, 0x1U); // %q_rope
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2800U, 4U, 0U, 0x1U); // %kv_q
     mlir_emit_xdma(ring, &n, 0x82000000U, 0x2800U, 8U, 3U, 0x4U); // %kv_wb
     mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x2C00U, 4U, 64U, 2U, 0U, 1U, 0x8U); // %s0
     mlir_emit_vpu (ring, &n, 0x2C00U, 0x3000U, 2U, 0U, 0x0U); // %p0
-    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 4U, 64U, 2U, 0U, 1U, 0x8U); // %s1
+    mlir_emit_gemm(ring, &n, 0x2400U, 0x1C00U, 0x3400U, 4U, 64U, 2U, 0U, 1U, 0x0U); // %s1
     mlir_emit_vpu (ring, &n, 0x3400U, 0x3800U, 2U, 0U, 0x0U); // %p1
     mlir_emit_gemm(ring, &n, 0x3000U, 0x2000U, 0x3C00U, 4U, 128U, 2U, 0U, 0U, 0x4U); // %o0
     mlir_emit_gemm(ring, &n, 0x3800U, 0x2000U, 0x1000U, 4U, 128U, 2U, 0U, 0U, 0x4U); // %o1
@@ -213,30 +213,30 @@ static inline uint32_t build_mlir_decode_opt_ring(apex_cmd_256_t* ring) {
     mlir_emit_gemm(ring, &n, 0x1800U, 0x4800U, 0x1C00U, 4U, 128U, 2U, 1U, 1U, 0x4U); // %gate
     mlir_emit_xdma(ring, &n, 0x8100A000U, 0x4000U, 8U, 2U, 0x0U); // %w_up
     mlir_emit_vpu (ring, &n, 0x1C00U, 0x2000U, 4U, 2U, 0x0U); // %swig0
-    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 4U, 128U, 2U, 1U, 1U, 0x4U); // %up
+    mlir_emit_gemm(ring, &n, 0x1800U, 0x4000U, 0x2400U, 4U, 128U, 2U, 1U, 1U, 0x0U); // %up
     mlir_emit_xdma(ring, &n, 0x81010000U, 0x4800U, 8U, 2U, 0x0U); // %w_dn0
     mlir_emit_vpu (ring, &n, 0x2400U, 0x2800U, 4U, 2U, 0x0U); // %swig1
     mlir_emit_gemm(ring, &n, 0x2000U, 0x4800U, 0x2C00U, 4U, 128U, 2U, 1U, 0U, 0x4U); // %dn0
-    mlir_emit_xdma(ring, &n, 0x81012000U, 0x4800U, 8U, 2U, 0x4U); // %w_dn1
-    mlir_emit_gemm(ring, &n, 0x2800U, 0x4800U, 0x3000U, 4U, 128U, 2U, 1U, 0U, 0x0U); // %dn1
+    mlir_emit_xdma(ring, &n, 0x81012000U, 0x4800U, 8U, 2U, 0x0U); // %w_dn1
+    mlir_emit_gemm(ring, &n, 0x2800U, 0x4800U, 0x3000U, 4U, 128U, 2U, 1U, 0U, 0x4U); // %dn1
     return n;
 }
 
 static inline uint32_t build_mlir_pic_base_ring(apex_cmd_256_t* ring) {
     uint32_t n = 0;
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x0000U, APEX_BASE_ACT_PING, 0x1400U, 16U, 1U, 0x0U); // %norm_x
-    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x000000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x4U); // %wq
-    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1400U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x1800U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %q
-    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x002000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x4U); // %wk
+    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x000000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x0U); // %wq
+    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1400U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x1800U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %q
+    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x002000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x0U); // %wk
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1400U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x1C00U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %k
-    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x004000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x4U); // %wv
+    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x004000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x0U); // %wv
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1400U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x2000U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %v
     mlir_emit_rvv_base (ring, &n, APEX_BASE_ACT_PING, 0x1800U, 16U, 0U, 0x1U); // %q_rope
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x1C00U, APEX_BASE_ACT_PING, 0x2800U, 8U, 0U, 0x1U); // %kv_q
     mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_KV, 0x000000U, APEX_BASE_KV_RING, 0x0800U, 8U, 3U, 0x4U); // %kv_wb
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2400U, APEX_BASE_ACT_PING, 0x1C00U, APEX_BASE_ACT_PING, 0x2C00U, 32U, 64U, 4U, 0U, 1U, 0x8U); // %s0
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x2C00U, APEX_BASE_ACT_PING, 0x3000U, 4U, 0U, 0x0U); // %p0
-    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2400U, APEX_BASE_ACT_PING, 0x1C00U, APEX_BASE_ACT_PING, 0x3400U, 32U, 64U, 4U, 0U, 1U, 0x8U); // %s1
+    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2400U, APEX_BASE_ACT_PING, 0x1C00U, APEX_BASE_ACT_PING, 0x3400U, 32U, 64U, 4U, 0U, 1U, 0x0U); // %s1
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x3400U, APEX_BASE_ACT_PING, 0x3800U, 4U, 0U, 0x0U); // %p1
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x3000U, APEX_BASE_ACT_PING, 0x2000U, APEX_BASE_ACT_PING, 0x3C00U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o0
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x3800U, APEX_BASE_ACT_PING, 0x2000U, APEX_BASE_ACT_PING, 0x1000U, 32U, 128U, 2U, 0U, 0U, 0x4U); // %o1
@@ -247,12 +247,12 @@ static inline uint32_t build_mlir_pic_base_ring(apex_cmd_256_t* ring) {
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1800U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x1C00U, 64U, 128U, 4U, 1U, 1U, 0x4U); // %gate
     mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x00A000U, APEX_BASE_W_SCRATCH, 0x0000U, 16U, 0U, 0x0U); // %w_up
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x1C00U, APEX_BASE_ACT_PING, 0x2000U, 8U, 2U, 0x0U); // %swig0
-    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1800U, APEX_BASE_W_SCRATCH, 0x0000U, APEX_BASE_ACT_PING, 0x2400U, 64U, 128U, 4U, 1U, 1U, 0x4U); // %up
+    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x1800U, APEX_BASE_W_SCRATCH, 0x0000U, APEX_BASE_ACT_PING, 0x2400U, 64U, 128U, 4U, 1U, 1U, 0x0U); // %up
     mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x010000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x0U); // %w_dn0
     mlir_emit_vpu_base (ring, &n, APEX_BASE_ACT_PING, 0x2400U, APEX_BASE_ACT_PING, 0x2800U, 8U, 2U, 0x0U); // %swig1
     mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2000U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x2C00U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %dn0
-    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x012000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x4U); // %w_dn1
-    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2800U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x3000U, 64U, 128U, 4U, 1U, 0U, 0x0U); // %dn1
+    mlir_emit_xdma_base(ring, &n, APEX_BASE_DRAM_W, 0x012000U, APEX_BASE_W_SCRATCH, 0x0800U, 16U, 0U, 0x0U); // %w_dn1
+    mlir_emit_gemm_base(ring, &n, APEX_BASE_ACT_PING, 0x2800U, APEX_BASE_W_SCRATCH, 0x0800U, APEX_BASE_ACT_PING, 0x3000U, 64U, 128U, 4U, 1U, 0U, 0x4U); // %dn1
     return n;
 }
 

@@ -398,6 +398,8 @@ module apex_rvv_cc_core #(
   assign rvv_cc_done_pulse_o = done_pulse_q || sw_done_pulse_w || vent_done_pulse_w;
   assign rvv_cc_busy_o       = (st_q != RVV_WFE_SLEEP) || !q_empty || vent_busy_w || (sw_cv32_en_q && xif_adapter_busy);
   assign rvv_cc_wfe_sleep_o  = (st_q == RVV_WFE_SLEEP) && !sw_cv32_en_q;
+  logic        spatz_issue_valid_o;
+  logic [31:0] spatz_issue_insn_o, spatz_issue_rs1_o, spatz_issue_rs2_o;
   assign spatz_issue_valid_o = sw_cv32_en_q && xif_spatz_valid;
   assign spatz_issue_insn_o  = xif_spatz_insn;
   assign spatz_issue_rs1_o   = xif_spatz_rs1;

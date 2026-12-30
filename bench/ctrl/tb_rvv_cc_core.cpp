@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
     top->icache_gnt_i = 1; top->icache_rvalid_i = 0; top->icache_rdata_i = 0x00000013U;
     top->cfg_req_i = 0; top->cfg_we_i = 0; top->cfg_addr_i = 0; top->cfg_wdata_i = 0;
     top->vent_cfg_req_i = 0; top->vent_cfg_we_i = 0; top->vent_cfg_addr_i = 0; top->vent_cfg_wdata_i = 0;
-    top->cmd_valid_i = 0; top->spatz_issue_ready_i = 1; top->rvv_gnt_i = 1;
+    top->cmd_valid_i = 0; top->rvv_gnt_i = 1;
     for (int i = 0; i < 4; ++i) tick();
     top->rst_ni = 1;
 

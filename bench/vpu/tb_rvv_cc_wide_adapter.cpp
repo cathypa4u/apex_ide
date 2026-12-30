@@ -84,6 +84,8 @@ int main(int argc, char** argv) {
     dut->hci_we_i  = 0x0000;
     step(dut, mem);
     dut->hci_req_i = 0;
+    dut->vlsu_rvalid_i = mem.rvalid_q ? 1 : 0;
+    for (int w = 0; w < WIDE_WORDS; ++w) dut->vlsu_rdata_i[w] = mem.rdata_q[w];
     dut->eval();
     if (dut->hci_rvalid_o != 0xFFFF) {
         std::printf("[FAIL] Test 1 read expected all 16 lanes rvalid, got 0x%x\n", dut->hci_rvalid_o);

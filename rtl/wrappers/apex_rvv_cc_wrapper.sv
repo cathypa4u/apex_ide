@@ -70,24 +70,27 @@ module apex_rvv_cc_wrapper
 );
 
 `ifdef USE_UPSTREAM_SPATZ_VPU
+  `include "reqrsp_interface/typedef.svh"
   // ---------------------------------------------------------------------------
   // REAL UPSTREAM `pulp-platform/spatz_vpu` (`hw/src/spatz.sv`) INSTANTIATION
   // ---------------------------------------------------------------------------
-  localparam int unsigned UP_PORTS  = 4;
-  localparam int unsigned UP_LANE_W = 64;
+  localparam int unsigned UP_PORTS  = spatz_pkg::N_FU;
+  localparam int unsigned UP_LANE_W = spatz_pkg::ELEN;
+  localparam int unsigned UP_STRB_W = spatz_pkg::ELENB;
 
-  // Parameterized interface structs matching `spatz.sv` expectations
+  // Parameterized interface structs matching `spatz.sv` / `spatz_vlsu.sv` / `snitch_lsu.sv`
   typedef struct packed {
-    logic [31:0] addr;
-    logic        write;
-    logic [63:0] data;
-    logic [7:0]  strb;
-    logic [3:0]  id;
+    logic [31:0]           addr;
+    logic                  write;
+    reqrsp_pkg::amo_op_e   amo;
+    logic [UP_LANE_W-1:0]  data;
+    logic [UP_STRB_W-1:0]  strb;
+    logic                  user;
   } apex_spatz_mem_req_t;
 
   typedef struct packed {
-    logic [63:0] data;
-    logic [3:0]  id;
+    logic [UP_LANE_W-1:0]  data;
+    logic                  error;
   } apex_spatz_mem_rsp_t;
 
   typedef struct packed {
@@ -95,33 +98,24 @@ module apex_rvv_cc_wrapper
     logic [31:0] data_arga;
     logic [31:0] data_argb;
     logic [31:0] data_argc;
-    logic [4:0]  id;
+    logic [5:0]  id;
   } apex_spatz_issue_req_t;
 
   typedef struct packed {
     logic        accept;
     logic        writeback;
     logic        loadstore;
-    logic        ecsr;
+    logic        isfloat;
+    logic        exception;
   } apex_spatz_issue_rsp_t;
 
   typedef struct packed {
-    logic [31:0] data;
-    logic [4:0]  id;
-    logic        error;
+    logic [UP_LANE_W-1:0] data;
+    logic [5:0]           id;
+    logic                 error;
   } apex_spatz_rsp_t;
 
-  typedef struct packed {
-    logic [31:0] addr;
-    logic        write;
-    logic [63:0] data;
-    logic [7:0]  strb;
-  } apex_fp_dreq_t;
-
-  typedef struct packed {
-    logic [63:0] data;
-    logic        valid;
-  } apex_fp_drsp_t;
+  `REQRSP_TYPEDEF_ALL(apex_fp_d, logic [31:0], logic [UP_LANE_W-1:0], logic [UP_STRB_W-1:0])
 
   apex_spatz_issue_req_t                   sp_issue_req;
   apex_spatz_issue_rsp_t                   sp_issue_rsp;
@@ -133,8 +127,8 @@ module apex_rvv_cc_wrapper
   apex_spatz_mem_rsp_t [UP_PORTS-1:0]      sp_mem_rsp;
   logic                [UP_PORTS-1:0]      sp_mem_rsp_valid;
   logic                [1:0]               sp_mem_fin, sp_mem_str_fin;
-  apex_fp_dreq_t                           sp_fp_dreq;
-  apex_fp_drsp_t                           sp_fp_drsp;
+  apex_fp_d_req_t                          sp_fp_dreq;
+  apex_fp_d_rsp_t                          sp_fp_drsp;
   fpnew_pkg::status_t                      sp_fpu_status;
 
   assign sp_issue_req = '{
@@ -142,18 +136,18 @@ module apex_rvv_cc_wrapper
     data_arga: spatz_issue_rs1_i,
     data_argb: spatz_issue_rs2_i,
     data_argc: 32'd0,
-    id:        5'd0
+    id:        6'd0
   };
   assign sp_fp_drsp = '0;
 
-  // Instantiate REAL upstream `spatz` VPU (FP64 disabled in FPUImplementation)
+  // Instantiate REAL upstream `spatz` VPU
   spatz #(
     .NrMemPorts        ( UP_PORTS               ),
     .RegisterRsp       ( 1'b1                   ),
     .spatz_mem_req_t   ( apex_spatz_mem_req_t   ),
     .spatz_mem_rsp_t   ( apex_spatz_mem_rsp_t   ),
-    .dreq_t            ( apex_fp_dreq_t         ),
-    .drsp_t            ( apex_fp_drsp_t         ),
+    .dreq_t            ( apex_fp_d_req_t        ),
+    .drsp_t            ( apex_fp_d_rsp_t        ),
     .spatz_issue_req_t ( apex_spatz_issue_req_t ),
     .spatz_issue_rsp_t ( apex_spatz_issue_rsp_t ),
     .spatz_rsp_t       ( apex_spatz_rsp_t       ),
@@ -195,9 +189,13 @@ module apex_rvv_cc_wrapper
       hci_we[p]       = sp_mem_req[p].write;
       hci_addr[p]     = sp_mem_req[p].addr;
       hci_wdata[p]    = sp_mem_req[p].data;
-      sp_mem_rsp[p]   = '{data: hci_rdata[p], id: 4'd0};
+      sp_mem_rsp[p]   = '{data: hci_rdata[p], error: 1'b0};
     end
   end
+
+  logic            sp_wide_req, sp_wide_we;
+  logic [31:0]     sp_wide_addr;
+  logic [DLEN-1:0] sp_wide_wdata;
 
   apex_rvv_cc_hci_wide_adapter #(
     .NUM_PORTS ( UP_PORTS  ),
@@ -213,18 +211,23 @@ module apex_rvv_cc_wrapper
     .hci_wdata_i            ( hci_wdata        ),
     .hci_rdata_o            ( hci_rdata        ),
     .hci_rvalid_o           ( sp_mem_rsp_valid ),
-    .vlsu_req_o             ( vlsu_req_o       ),
+    .vlsu_req_o             ( sp_wide_req      ),
     .vlsu_gnt_i             ( vlsu_gnt_i       ),
-    .vlsu_we_o              ( vlsu_we_o        ),
-    .vlsu_addr_o            ( vlsu_addr_o      ),
-    .vlsu_wdata_o           ( vlsu_wdata_o     ),
+    .vlsu_we_o              ( sp_wide_we       ),
+    .vlsu_addr_o            ( sp_wide_addr     ),
+    .vlsu_wdata_o           ( sp_wide_wdata    ),
     .vlsu_rdata_i           ( vlsu_rdata_i     ),
     .vlsu_rvalid_i          ( vlsu_rvalid_i    ),
     .perf_coalesced_beats_o ( perf_coal_w      ),
     .perf_split_beats_o     ( perf_split_w     )
   );
 
-  assign ext_rvv_gnt_o    = sp_mem_req_ready[0];
+  // 2-way arbiter: real upstream `spatz` has priority; idle cycles serve Mode-A `ext_rvv_*`
+  assign vlsu_req_o       = sp_wide_req ? 1'b1          : ext_rvv_req_i;
+  assign vlsu_we_o        = sp_wide_req ? sp_wide_we    : ext_rvv_we_i;
+  assign vlsu_addr_o      = sp_wide_req ? sp_wide_addr  : ext_rvv_addr_i;
+  assign vlsu_wdata_o     = sp_wide_req ? sp_wide_wdata : ext_rvv_wdata_i;
+  assign ext_rvv_gnt_o    = (!sp_wide_req) && vlsu_gnt_i;
   assign ext_rvv_rdata_o  = vlsu_rdata_i;
   assign ext_rvv_rvalid_o = vlsu_rvalid_i;
 `else

@@ -58,6 +58,7 @@ fi
 
 bender update
 bender checkout
+python3 patches/fractal_sync/patch_fractal_sync_verilator.py
 bender script flist-plus -t rtl -t verilator -t spatz > build/apex_full_upstream_bender.flist
 if [ ! -s "build/apex_full_upstream_bender.flist" ]; then
   echo "[FATAL] build/apex_full_upstream_bender.flist is empty!"

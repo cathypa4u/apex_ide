@@ -74,7 +74,7 @@ $(BUILD_DIR)/fw_ventaglio_sparse.hex: crt0.S examples/bench_ventaglio_sparse.c l
 	$(HEX_CONV) $(BUILD_DIR)/fw_ventaglio_sparse.bin $@
 	@echo "[SW] Built v40 Ventaglio Sparse Bench HEX : $@"
 
-mlir_layer onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e: $(BUILD_DIR)/fw_mlir_llm_layer.hex
+mlir_layer: $(BUILD_DIR)/fw_mlir_llm_layer.hex
 $(BUILD_DIR)/fw_mlir_llm_layer.hex: crt0.S examples/bench_mlir_llm_layer.c generated/llm_full_layer_mlir_cmd.h link.ld hal/apex_hybrid_cfg.h hal/apex_cmd_isa.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) crt0.S examples/bench_mlir_llm_layer.c $(LDFLAGS) -o $(BUILD_DIR)/fw_mlir_llm_layer.elf
@@ -82,20 +82,20 @@ $(BUILD_DIR)/fw_mlir_llm_layer.hex: crt0.S examples/bench_mlir_llm_layer.c gener
 	$(HEX_CONV) $(BUILD_DIR)/fw_mlir_llm_layer.bin $@
 	@echo "[SW] Built v41 MLIR-Compiled LLM Full-Layer HEX : $@"
 
-onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e: $(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.hex
-$(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.hex: crt0.S examples/bench_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.c generated/onnx_llm_layer_mlir_cmd.h link.ld hal/apex_hybrid_cfg.h hal/apex_cmd_isa.h
+onnx_mlir_e2e: $(BUILD_DIR)/fw_onnx_mlir_e2e.hex
+$(BUILD_DIR)/fw_onnx_mlir_e2e.hex: crt0.S examples/bench_onnx_mlir_e2e.c generated/onnx_llm_layer_mlir_cmd.h link.ld hal/apex_hybrid_cfg.h hal/apex_cmd_isa.h
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) crt0.S examples/bench_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.c $(LDFLAGS) -o $(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.elf
-	$(OBJCOPY) -O binary $(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.elf $(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.bin
-	$(HEX_CONV) $(BUILD_DIR)/fw_onnx_mlir_e2e kv_mixed_e2e prod_pic_e2e.bin $@
+	$(CC) $(CFLAGS) crt0.S examples/bench_onnx_mlir_e2e.c $(LDFLAGS) -o $(BUILD_DIR)/fw_onnx_mlir_e2e.elf
+	$(OBJCOPY) -O binary $(BUILD_DIR)/fw_onnx_mlir_e2e.elf $(BUILD_DIR)/fw_onnx_mlir_e2e.bin
+	$(HEX_CONV) $(BUILD_DIR)/fw_onnx_mlir_e2e.bin $@
 	@echo "[SW] Built v42 ONNX->MLIR E2E HEX : $@"
 
-kv_mixed_e2e prod_pic_e2e: $(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.hex
-$(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.hex: crt0.S examples/bench_kv_mixed_e2e prod_pic_e2e.c link.ld hal/apex_hybrid_cfg.h hal/apex_gemm_dpe_hal.h hal/apex_cmd_isa.h
+kv_mixed_e2e: $(BUILD_DIR)/fw_kv_mixed_e2e.hex
+$(BUILD_DIR)/fw_kv_mixed_e2e.hex: crt0.S examples/bench_kv_mixed_e2e.c link.ld hal/apex_hybrid_cfg.h hal/apex_gemm_dpe_hal.h hal/apex_cmd_isa.h
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) crt0.S examples/bench_kv_mixed_e2e prod_pic_e2e.c $(LDFLAGS) -o $(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.elf
-	$(OBJCOPY) -O binary $(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.elf $(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.bin
-	$(HEX_CONV) $(BUILD_DIR)/fw_kv_mixed_e2e prod_pic_e2e.bin $@
+	$(CC) $(CFLAGS) crt0.S examples/bench_kv_mixed_e2e.c $(LDFLAGS) -o $(BUILD_DIR)/fw_kv_mixed_e2e.elf
+	$(OBJCOPY) -O binary $(BUILD_DIR)/fw_kv_mixed_e2e.elf $(BUILD_DIR)/fw_kv_mixed_e2e.bin
+	$(HEX_CONV) $(BUILD_DIR)/fw_kv_mixed_e2e.bin $@
 	@echo "[SW] Built v43 KV Mixed Tier1+2 E2E HEX : $@"
 
 prod_pic_e2e: $(BUILD_DIR)/fw_v47_prod_pic_e2e.hex

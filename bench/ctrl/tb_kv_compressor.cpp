@@ -53,7 +53,6 @@ int main(int argc, char** argv) {
             if (top->out_eff_fmt_o == 5 || top->out_eff_fmt_o == 2) seen_8b++;
             if (top->out_eff_fmt_o == 4 || top->out_eff_fmt_o == 1) seen_6b++;
             if (top->out_eff_fmt_o == 3 || top->out_eff_fmt_o == 0) seen_4b++;
-            if (top->out_eff_fmt_o == 3) seen_2b++;
             if (!top->out_tier2_keep_o) evicted++;
         }
     }

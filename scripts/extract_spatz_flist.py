@@ -13,10 +13,12 @@ def main():
         print(f"[FATAL] {src} not found (run `make bootstrap` with bender installed).")
         sys.exit(1)
 
-    keep_pkgs = ("spatz_vpu", "common_cells", "cvfpu", "fpnew", "fpu_div_sqrt_mvp", "tech_cells_generic", "reqrsp_interface", "snitch", "axi-", "/axi/", "obi-")
+    keep_pkgs = ("spatz_vpu", "common_cells", "cvfpu", "fpnew", "fpu_div_sqrt_mvp", "tech_cells_generic",
+                 "reqrsp_interface", "snitch", "riscv-dbg", "axi-", "/axi/", "obi-", "fractal_sync", "event_unit_flex")
     skip_pats = ("_tb.sv", "tb_", "vregfile_fpga.sv", "/test/", "verilator_tb",
-                 "/deprecated/", "pad_functional", "tc_sram_blackbox",
-                 "axi_test.sv", "axi_sim_mem.sv", "rand_id_queue")
+                 "tech_cells_generic/src/deprecated/", "pad_functional", "tc_sram_blackbox",
+                 "axi_test.sv", "axi_sim_mem.sv", "rand_id_queue",
+                 "fractal_sync_4x4.sv", "fractal_sync_8x8.sv", "fractal_sync_16x16.sv", "fractal_sync_32x32.sv")
 
     incdirs = []
     defines = []
@@ -38,6 +40,11 @@ def main():
             files.append(line)
             # Safety net: auto-include `<pkg_root>/include` if present on disk
             p = pathlib.Path(line)
+            if "fractal_sync" in line and p.parent.is_dir():
+                inc_flag = f"+incdir+{p.parent}"
+                if inc_flag not in seen_inc:
+                    incdirs.append(inc_flag)
+                    seen_inc.add(inc_flag)
             for parent in p.parents:
                 inc = parent / "include"
                 if inc.is_dir():

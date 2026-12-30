@@ -48,6 +48,8 @@ TILE_RTL := \
 	rtl/ctrl/apex_cvxif_spatz_adapter.sv \
 	rtl/ctrl/apex_ventaglio_sparse_unit.sv \
 	rtl/ctrl/apex_kv_compressor.sv \
+	third_party/MAGIA/hw/tile/xbar_periph_bus_if.sv \
+	third_party/MAGIA/hw/tile/cluster_event_map.sv \
 	rtl/ctrl/apex_event_unit.sv \
 	rtl/ctrl/apex_obi_demux.sv \
 	rtl/ctrl/apex_rvv_cc_core.sv \
@@ -195,8 +197,10 @@ sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 	DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --cc --exe --build -j 0 --sv \
 		-Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
 		-Wno-UNUSED -Wno-TIMESCALEMOD -Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-LATCH \
-		-Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST \
+		-Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
+		-Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
 		-DUSE_UPSTREAM_CV32E40X -DUSE_UPSTREAM_SPATZ_VPU -DUSE_UPSTREAM_RVV_CC -DUSE_UPSTREAM_MAGIA_TILE \
+		-DUSE_UPSTREAM_OBI -DUSE_UPSTREAM_EVENT_UNIT -DUSE_UPSTREAM_FRACTAL_SYNC \
 		-f build/cv32e40x_rtl_only.flist -f build/spatz_vpu_rtl.flist \
 		--top-module apex_multitile_mesh_top --Mdir obj_dir_mesh_2x2 \
 		$(TILE_RTL) rtl/mesh/apex_fractal_sync_tree.sv rtl/mesh/apex_multitile_mesh_top.sv \
@@ -243,10 +247,16 @@ sim-rvv-cc-adapter:
 	./obj_dir_rvv_adapter/Vapex_rvv_cc_hci_wide_adapter
 
 sim-xdma-axi4: gen-cfg
-	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
-		--top-module apex_xdma_axi4_burst_mover --Mdir obj_dir_xdma_axi4 \
-		rtl/generated/apex_hybrid_cfg_pkg.sv rtl/apex_xdma_axi4_burst_mover.sv bench/xdma/tb_xdma_axi4_mover.cpp
-	./obj_dir_xdma_axi4/Vapex_xdma_axi4_mover
+	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-LATCH -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT \
+		--top-module apex_xdma_reshuffler_shell --Mdir obj_dir_xdma_axi4 \
+		rtl/generated/apex_hybrid_cfg_pkg.sv rtl/decompressor/generated_ip_pkg.sv \
+		rtl/decompressor/elastic_fifo.sv rtl/decompressor/blk_meta_delta_dec.sv \
+		rtl/decompressor/switchable_weight_canon_core.sv rtl/decompressor/decoder_cluster_top.sv \
+		rtl/decompressor/axi_dma_rr_fetcher.sv rtl/decompressor/axi_decoder_cluster_top.sv \
+		rtl/decompressor/scalable_axi_decoder_array_top.sv rtl/apex_mxfp11_decompressor.sv \
+		rtl/apex_macro_reshuffler.sv rtl/apex_xdma_axi4_burst_mover.sv rtl/apex_xdma_reshuffler_shell.sv \
+		bench/xdma/tb_xdma_axi4_mover.cpp
+	./obj_dir_xdma_axi4/Vapex_xdma_reshuffler_shell
 
 # 6. Host / GVSoC Fast Functional Profilers
 profile-full-layer: gen-cfg

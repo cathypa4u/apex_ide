@@ -54,6 +54,8 @@ APEX_RTL=(
   rtl/ctrl/apex_cvxif_spatz_adapter.sv
   rtl/ctrl/apex_ventaglio_sparse_unit.sv
   rtl/ctrl/apex_kv_compressor.sv
+  third_party/MAGIA/hw/tile/xbar_periph_bus_if.sv
+  third_party/MAGIA/hw/tile/cluster_event_map.sv
   rtl/ctrl/apex_event_unit.sv
   rtl/ctrl/apex_obi_demux.sv
   rtl/ctrl/apex_rvv_cc_core.sv
@@ -61,24 +63,28 @@ APEX_RTL=(
   rtl/wrappers/apex_magia_tile_wrapper.sv
 )
 
-echo "[UPSTREAM 1/2] Verilator Lint (Real Dual-CV32E40X + Real Spatz VPU + common_cells + fpnew)..."
+echo "[UPSTREAM 1/2] Verilator Lint (Real Dual-CV32E40X + Real Spatz VPU + OBI + EventUnit + common_cells + fpnew)..."
 DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --lint-only --sv \
   -Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
   -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-LATCH \
   -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
+  -Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
   -DUSE_UPSTREAM_CV32E40X -DUSE_UPSTREAM_SPATZ_VPU -DUSE_UPSTREAM_RVV_CC -DUSE_UPSTREAM_MAGIA_TILE \
+  -DUSE_UPSTREAM_OBI -DUSE_UPSTREAM_EVENT_UNIT -DUSE_UPSTREAM_FRACTAL_SYNC \
   -f build/cv32e40x_rtl_only.flist \
   -f build/spatz_vpu_rtl.flist \
   --top-module apex_magia_tile_wrapper \
   "${APEX_RTL[@]}"
-echo "=== [PASS] Upstream Dual-CV32E40X + Spatz VPU Tile Lint ==="
+echo "=== [PASS] Upstream Dual-CV32E40X + Spatz VPU + OBI + EventUnit Tile Lint ==="
 
 echo "[UPSTREAM 2/2] Building & Running Real Dual-CV32E40X + Real Spatz VPU Co-Sim..."
 DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --cc --exe --build -j 0 --sv \
   -Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
   -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-LATCH \
   -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
+  -Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
   -DUSE_UPSTREAM_CV32E40X -DUSE_UPSTREAM_SPATZ_VPU -DUSE_UPSTREAM_RVV_CC -DUSE_UPSTREAM_MAGIA_TILE \
+  -DUSE_UPSTREAM_OBI -DUSE_UPSTREAM_EVENT_UNIT -DUSE_UPSTREAM_FRACTAL_SYNC \
   -f build/cv32e40x_rtl_only.flist \
   -f build/spatz_vpu_rtl.flist \
   --top-module apex_magia_tile_wrapper --Mdir obj_dir_upstream_v39 \

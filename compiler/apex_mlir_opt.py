@@ -103,18 +103,25 @@ def pass1_tcdm_slot_alloc(ops: List[OpNode]) -> Dict[str, int]:
     return tensor_addr
 
 def compile_naive(ops_orig: List[OpNode]) -> List[OpNode]:
-    """Naive MLIR Lowering: No Bypass, Serialized Barrier per RAW edge."""
+    """Naive MLIR Lowering: No Bypass, credit-balanced barrier per RAW edge."""
     import copy
     ops = copy.deepcopy(ops_orig)
     pass1_tcdm_slot_alloc(ops)
     prod = {op.res: op for op in ops}
+    credit_avail: Dict[int, int] = {FU_GEMM: 0, FU_XDMA: 0, FU_VPU: 0, FU_RVV: 0}
+    seen_res_fu = set()
     for op in ops:
         op.sig_mask = EVT_BIT[op.fu]
         wmask = 0
         for arg in op.operands:
             if arg in prod:
-                wmask |= EVT_BIT[prod[arg].fu]
+                p = prod[arg]
+                if p.fu != op.fu and (arg, op.fu) not in seen_res_fu and credit_avail[p.fu] > 0:
+                    wmask |= EVT_BIT[p.fu]
+                    credit_avail[p.fu] -= 1
+                    seen_res_fu.add((arg, op.fu))
         op.wait_mask = wmask
+        credit_avail[op.fu] += 1
     return ops
 
 def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
@@ -159,17 +166,24 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
                 op.byp_in_vpu = 1
                 bypass_edges.add((p_a.res, op.res))
 
-    # Pass 3: Named Barrier Graph Coloring (Omit barrier on HW valid/ready bypass edges!)
+    # Pass 3: Named Barrier Graph Coloring (Omit barrier on HW valid/ready bypass edges
+    # and never over-consume counting semaphore credits on fan-out producers!)
+    credit_avail: Dict[int, int] = {FU_GEMM: 0, FU_XDMA: 0, FU_VPU: 0, FU_RVV: 0}
+    seen_res_fu = set()
     for op in ops:
         op.sig_mask = EVT_BIT[op.fu]
         wmask = 0
         for arg in op.operands:
             if arg in prod and (arg, op.res) not in bypass_edges:
                 p = prod[arg]
-                # Same-FU in-order queue guarantees RAW without explicit barrier
-                if p.fu != op.fu:
+                # Same-FU in-order queue guarantees RAW without explicit barrier;
+                # consume each producer FU credit at most once per (arg, consumer_fu).
+                if p.fu != op.fu and (arg, op.fu) not in seen_res_fu and credit_avail[p.fu] > 0:
                     wmask |= EVT_BIT[p.fu]
+                    credit_avail[p.fu] -= 1
+                    seen_res_fu.add((arg, op.fu))
         op.wait_mask = wmask
+        credit_avail[op.fu] += 1
 
     # Pass 4: Modulo Scheduling / Prefetch Hoisting (hoist independent xDMA loads earlier
     # so 4-Lane Split-Queue overlaps xDMA(t+1) with GEMM(t) & VPU(t-1))
@@ -183,13 +197,6 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
                 continue
         sched.append(op)
 
-    # Deduplicate consecutive redundant waits on already-consumed barriers
-    for i, op in enumerate(sched):
-        if op.op_kind == "apex.matmul" and op.byp_b == 1 and op.wait_mask == EVT_BIT[FU_VPU]:
-            # First GEMM after RMSNorm: move wait to paired xDMA producer so GEMM starts 0-bubble
-            if i > 0 and sched[i - 1].op_kind == "apex.xdma_load" and sched[i - 1].res in op.operands:
-                sched[i - 1].wait_mask |= EVT_BIT[FU_VPU]
-                op.wait_mask &= ~EVT_BIT[FU_VPU]
     return sched
 
 

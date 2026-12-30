@@ -353,6 +353,9 @@ module apex_hybrid_tile_upstream_top
   output logic                          floo_l2_rx_ready_o,
   input  logic [APEX_XDMA_L2_BITS-1:0]  floo_l2_rx_data_i,
 
+  // FractalSync Barrier Acknowledge (from Multi-Tile Mesh Tree)
+  input  logic                          fsync_ack_i,
+
   // Status & Telemetry
   output logic                          fw_done_o,
   output logic [31:0]                   fw_status_o,
@@ -476,13 +479,13 @@ module apex_hybrid_tile_upstream_top
     .data_rdata_i           ( core_data_rdata    ),
     .data_err_i             ( 1'b0               ),
     .data_exokay_i          ( 1'b1               ),
-    .wu_wfe_i               ( |evt_irq_vec_o     ),
+    .wu_wfe_i               ( evtu_c0_wake_w | (|evt_irq_vec_o) ),
     .clic_irq_i             ( 1'b0               ),
     .clic_irq_id_i          ( '0                 ),
     .clic_irq_level_i       ( '0                 ),
     .clic_irq_priv_i        ( '0                 ),
     .clic_irq_shv_i         ( 1'b0               ),
-    .irq_i                  ( {{12'd0, evt_irq_vec_o, 16'd0}} ),
+    .irq_i                  ( evtu_core0_irq_w   ),
     .xif_compressed_if      ( xif_if             ),
     .xif_issue_if           ( xif_if             ),
     .xif_commit_if          ( xif_if             ),
@@ -509,6 +512,7 @@ module apex_hybrid_tile_upstream_top
   wire sel_mbox = (core_data_addr[31:12] == 20'h00103);
   wire sel_sram = (core_data_addr[31:16] == 16'h2000);
   wire sel_imem = (core_data_addr[31:16] == 16'h8000);
+  logic [3:0] obi_s_req_w;
   assign l2_rodata_addr_o = core_data_addr;
 
   logic        imem_rvalid_q, sram_rvalid_q, mbox_rvalid_q, cv32_tile_rvalid_q;
@@ -544,7 +548,7 @@ module apex_hybrid_tile_upstream_top
   logic [1:0]                   rvv_cc_lut_op_w;
   logic                         rvv_cc_done_pulse_w, rvv_cc_busy_w, rvv_cc_wfe_sleep_w;
 
-  wire         cmd_cfg_req  = core_data_req && sel_mbox &&
+  wire         cmd_cfg_req  = obi_s_req_w[1] &&
                               ((core_data_addr[7:4] == 4'h4) || (core_data_addr[7:0] == 8'h50));
   wire [7:0]   cmd_cfg_addr = core_data_addr[7:0] - 8'h40;
   logic [31:0] cmd_cfg_rdata_w;
@@ -577,12 +581,12 @@ module apex_hybrid_tile_upstream_top
   // ---------------------------------------------------------------------------
   // 4. Core 1 (FU3 RVV-CC): Dedicated CV32E40X + L0 I-Buffer + CV-X-IF Adapter
   // ---------------------------------------------------------------------------
-  wire rvv_cc_cfg_req = core_data_req && sel_mbox && (core_data_addr[7:4] == 4'h7);
-  wire vent_cfg_req   = core_data_req && sel_mbox && (core_data_addr[7:4] == 4'h9);
-  wire kv_cfg_req     = core_data_req && sel_mbox && (core_data_addr[7:4] == 4'hA);
-  wire base_cfg_req   = core_data_req && sel_mbox && ((core_data_addr[7:4] == 4'hB) || (core_data_addr[7:4] == 4'hC));
+  wire rvv_cc_cfg_req = obi_s_req_w[1] && (core_data_addr[7:4] == 4'h7);
+  wire vent_cfg_req   = obi_s_req_w[1] && (core_data_addr[7:4] == 4'h9);
+  wire kv_cfg_req     = obi_s_req_w[1] && (core_data_addr[7:4] == 4'hA);
+  wire base_cfg_req   = obi_s_req_w[1] && ((core_data_addr[7:4] == 4'hB) || (core_data_addr[7:4] == 4'hC));
   wire [2:0] base_cfg_idx = {{(core_data_addr[7:4] == 4'hC), core_data_addr[3:2]}};
-  wire evtu_cfg_req       = core_data_req && sel_mbox && (core_data_addr[7:4] == 4'hD);
+  wire evtu_cfg_req       = obi_s_req_w[1] && (core_data_addr[7:4] == 4'hD);
 
   // v48 Hardware Event Unit (IRQ Mask, WFE Wakeup, FractalSync Ack, FU Done Routing)
   wire [15:0] tile_hw_evt_vec = {{
@@ -590,7 +594,7 @@ module apex_hybrid_tile_upstream_top
     (!cmd_fetcher_busy_w && !cmd_bridge_busy_w),
     1'b0,
     kv_done_pulse_w,
-    1'b0,
+    fsync_ack_i,
     evt_irq_vec_o[3:0]
   }};
   apex_event_unit #(.NUM_EVENTS(16)) u_apex_event_unit (
@@ -652,7 +656,7 @@ module apex_hybrid_tile_upstream_top
       assign kv_perf_out_w   = 32'd0;
     end
   endgenerate
-  wire mbox_rvv_cc_db = core_data_req && core_data_we && sel_mbox && (core_data_addr[7:0] == 8'h20);
+  wire mbox_rvv_cc_db = obi_s_req_w[1] && core_data_we && (core_data_addr[7:0] == 8'h20);
 
   apex_rvv_cc_core #(
     .L0_IBUF_BYTES    ( APEX_RVV_CC_L0_IBUF_BYTES ),
@@ -795,10 +799,10 @@ module apex_hybrid_tile_upstream_top
   wire [12:0] ring_widx = ring_rd_addr_w[14:2];
   wire [12:0] tbl_widx  = tbl_rd_addr_w[14:2];
 
-  wire cv32_tile_req    = core_data_req && !sel_mbox && !sel_sram && !sel_imem;
-  wire cv32_fu_mmio_wr  = (cv32_tile_req && core_data_we && tile_gnt) ||
-                          (core_data_req && core_data_we && sel_mbox && (core_data_addr[7:0] == 8'h20));
-  wire cv32_doorbell_wr = core_data_req && core_data_we && sel_mbox && (core_data_addr[7:0] == 8'h44);
+  wire cv32_tile_req    = obi_s_req_w[0];
+  wire cv32_fu_mmio_wr  = (obi_s_req_w[0] && core_data_we && tile_gnt) ||
+                          (obi_s_req_w[1] && core_data_we && (core_data_addr[7:0] == 8'h20));
+  wire cv32_doorbell_wr = obi_s_req_w[1] && core_data_we && (core_data_addr[7:0] == 8'h44);
   assign cv32_mmio_wr_pulse_o = cv32_fu_mmio_wr || cv32_doorbell_wr;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -848,13 +852,13 @@ module apex_hybrid_tile_upstream_top
         bypass_pack_en_q <= 1'b1;
       end
 
-      mbox_rvalid_q      <= core_data_req && sel_mbox;
-      cv32_tile_rvalid_q <= cv32_tile_req && tile_gnt;
-      sram_rvalid_q      <= core_data_req && sel_sram;
-      imem_rvalid_q      <= core_data_req && sel_imem;
-      if (core_data_req && sel_imem) imem_rdata_q <= l2_rodata_rdata_i;
+      mbox_rvalid_q      <= obi_s_req_w[1];
+      cv32_tile_rvalid_q <= obi_s_req_w[0] && tile_gnt;
+      sram_rvalid_q      <= obi_s_req_w[2];
+      imem_rvalid_q      <= obi_s_req_w[3];
+      if (obi_s_req_w[3]) imem_rdata_q <= l2_rodata_rdata_i;
 
-      if (core_data_req && sel_sram) begin
+      if (obi_s_req_w[2]) begin
         if (core_data_we) begin
           if (core_data_be[0]) dmem_q[core_data_addr[14:2]][7:0]   <= core_data_wdata[7:0];
           if (core_data_be[1]) dmem_q[core_data_addr[14:2]][15:8]  <= core_data_wdata[15:8];
@@ -865,7 +869,7 @@ module apex_hybrid_tile_upstream_top
         end
       end
 
-      if (core_data_req && core_data_we && sel_mbox) begin
+      if (obi_s_req_w[1] && core_data_we) begin
         unique case (core_data_addr[7:0])
           8'h00: begin
             sfu_op_q         <= core_data_wdata[1:0];
@@ -884,7 +888,7 @@ module apex_hybrid_tile_upstream_top
           end
           default: ;
         endcase
-      end else if (core_data_req && !core_data_we && sel_mbox) begin
+      end else if (obi_s_req_w[1] && !core_data_we) begin
         unique case (core_data_addr[7:0])
           8'h00: mbox_rdata_q <= {{28'd0, bypass_pack_en_q, auto_sfu_en_q, sfu_op_q}};
           8'h04: mbox_rdata_q <= fw_status_q;
@@ -919,9 +923,9 @@ module apex_hybrid_tile_upstream_top
     end
   end
 
-  // v48 OBI 1.2 Protocol-Compliant 1-to-4 Demultiplexer (0:Tile, 1:MBOX, 2:SRAM, 3:IMEM)
+  // v49 OBI 1.2 Protocol-Compliant 1-to-4 Demultiplexer (0:Tile, 1:MBOX, 2:SRAM, 3:IMEM)
   wire [1:0]       obi_sel_w = sel_mbox ? 2'd1 : (sel_sram ? 2'd2 : (sel_imem ? 2'd3 : 2'd0));
-  logic [3:0]      obi_s_req_w, obi_s_we_w;
+  logic [3:0]      obi_s_we_w;
   logic [3:0][3:0] obi_s_be_w;
   logic [3:0][31:0] obi_s_addr_w, obi_s_wdata_w;
   logic            obi_err_w;
@@ -966,7 +970,7 @@ module apex_hybrid_tile_upstream_top
     .clk_i                   ( clk_i                 ),
     .rst_ni                  ( rst_ni                ),
     .tile_id_i               ( tile_id_i             ),
-    .ctrl_req_i              ( cv32_tile_req         ),
+    .ctrl_req_i              ( obi_s_req_w[0]        ),
     .ctrl_we_i               ( core_data_we          ),
     .ctrl_addr_i             ( core_data_addr        ),
     .ctrl_wdata_i            ( core_data_wdata       ),

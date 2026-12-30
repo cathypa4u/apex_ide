@@ -66,6 +66,7 @@ module apex_magia_tile_wrapper
     .floo_l2_rx_valid_i    ( floo_wide_rx_valid_i       ),
     .floo_l2_rx_ready_o    ( floo_wide_rx_ready_o       ),
     .floo_l2_rx_data_i     ( floo_wide_rx_data_i        ),
+    .fsync_ack_i           ( fsync_ack_i                ),
     .fw_done_o             ( fw_done_o                  ),
     .fw_status_o           ( fw_status_o                ),
     .evt_irq_vec_o         ( evt_irq_vec_o              ),
