@@ -1,0 +1,54 @@
+{
+  "bit_exact_7fmt_pass": true,
+  "policies": [
+    {
+      "policy": "Uniform MXFP8 (8-bit Ref)",
+      "ratio": 1.94,
+      "k_sqnr_db": 11.34,
+      "v_sqnr_db": 15.84,
+      "attn_cos_sim": 0.910142
+    },
+    {
+      "policy": "Uniform MXFP4 (Per-Token)",
+      "ratio": 3.76,
+      "k_sqnr_db": 11.15,
+      "v_sqnr_db": 13.75,
+      "attn_cos_sim": 0.966252
+    },
+    {
+      "policy": "Tier-1 Mixed (K=ZP_INT4, V=MXFP4)",
+      "ratio": 3.76,
+      "k_sqnr_db": 21.94,
+      "v_sqnr_db": 13.75,
+      "attn_cos_sim": 0.982828
+    },
+    {
+      "policy": "Tier-1 HighAcc (K=ZP_INT6, V=MXFP6)",
+      "ratio": 2.56,
+      "k_sqnr_db": 34.34,
+      "v_sqnr_db": 16.22,
+      "attn_cos_sim": 0.987901
+    },
+    {
+      "policy": "Tier-1 Strict  (K=ZP_INT6, V=MXFP8)",
+      "ratio": 2.21,
+      "k_sqnr_db": 34.34,
+      "v_sqnr_db": 15.84,
+      "attn_cos_sim": 0.987763
+    },
+    {
+      "policy": "Tier-2 4/6/8b (8bSink/6bRec32/4bBody)",
+      "ratio": 3.51,
+      "k_sqnr_db": 22.82,
+      "v_sqnr_db": 14.05,
+      "attn_cos_sim": 0.984531
+    },
+    {
+      "policy": "Tier-2 4/6/8b + Ventaglio Sparse Evict",
+      "ratio": 6.05,
+      "k_sqnr_db": 22.82,
+      "v_sqnr_db": 14.05,
+      "attn_cos_sim": 0.984131
+    }
+  ]
+}

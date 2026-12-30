@@ -1,0 +1,7 @@
+read_verilog -sv rtl/generated/apex_hybrid_cfg_pkg.sv
+read_verilog -sv rtl/gemm/apex_gemm_pkg.sv
+read_verilog -sv rtl/gemm/apex_blk_dpe_unit.sv
+read_verilog -sv rtl/gemm/apex_gemm_dpe_array.sv
+hierarchy -check -top apex_gemm_dpe_array
+proc; opt; fsm; opt; memory; opt; techmap; opt
+stat

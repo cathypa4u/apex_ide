@@ -1,0 +1,154 @@
+{
+  "schema": "apex_compiler_target_v39",
+  "project": "apex_tile_16tops_dpe_8x4x32x8",
+  "target_freq_mhz": 1000,
+  "tcdm": {
+    "total_kb": 1024,
+    "superbanks": 8,
+    "sb_width_bits": 512
+  },
+  "cmd_ctrl": {
+    "isa_version": "48.0.0",
+    "cmd_width_bits": 256,
+    "ring_depth": 64,
+    "split_queue_depth": 4,
+    "num_barriers": 8,
+    "ooo_issue_across_fu": true,
+    "parallel_fu_commit": true,
+    "shared_icache": {
+      "enable": true,
+      "size_kb": 16,
+      "banks": 2
+    },
+    "rvv_cc": {
+      "ctrl_core": "cv32e40x",
+      "l0_ibuf_bytes": 1024,
+      "issue_queue_depth": 16,
+      "fast_vsetvl_en": true,
+      "acc_reg_slice_en": true,
+      "ventaglio_enable": false,
+      "ventaglio_streams": 2
+    },
+    "kv_compressor": {
+      "enable": true,
+      "tier1_inline": true,
+      "tier2_sparse": false,
+      "mixed_formats": [
+        "MXFP4",
+        "MXFP6",
+        "MXFP8",
+        "ZP_INT4",
+        "ZP_INT6",
+        "ZP_INT8"
+      ],
+      "default_k_fmt": "ZP_INT4",
+      "default_v_fmt": "MXFP4"
+    }
+  },
+  "fu_topology": [
+    {
+      "id": 0,
+      "name": "APEX_GEMM",
+      "type": "GEMM_DPE",
+      "ctrl_if": "APEX_FU_SOCKET_PARALLEL",
+      "data_if": "TCDM_A1024_B1024_C512",
+      "queue_depth": 4,
+      "base_latency_cyc": 32,
+      "features": {
+        "micro_reshuffler": true,
+        "macro_reshuffler": false,
+        "mxfp11_decompressor": false,
+        "dual_channel_rw": false,
+        "lut_sfu_4bank": false,
+        "fused_epilogue": false,
+        "ventaglio_sparse": false,
+        "fp64_supported": false
+      }
+    },
+    {
+      "id": 1,
+      "name": "APEX_XDMA",
+      "type": "XDMA_MXFP11",
+      "ctrl_if": "APEX_FU_SOCKET_PARALLEL",
+      "data_if": "AXI512_TCDM512_SCALE",
+      "queue_depth": 4,
+      "base_latency_cyc": 16,
+      "features": {
+        "micro_reshuffler": false,
+        "macro_reshuffler": true,
+        "mxfp11_decompressor": true,
+        "dual_channel_rw": true,
+        "lut_sfu_4bank": false,
+        "fused_epilogue": false,
+        "ventaglio_sparse": false,
+        "fp64_supported": false
+      }
+    },
+    {
+      "id": 2,
+      "name": "APEX_VPU_SSR",
+      "type": "VPU_SSR_LUT",
+      "ctrl_if": "APEX_FU_SOCKET_PARALLEL",
+      "data_if": "TCDM_PORT3_1024B",
+      "queue_depth": 4,
+      "base_latency_cyc": 12,
+      "features": {
+        "micro_reshuffler": true,
+        "macro_reshuffler": false,
+        "mxfp11_decompressor": false,
+        "dual_channel_rw": false,
+        "lut_sfu_4bank": true,
+        "fused_epilogue": true,
+        "ventaglio_sparse": false,
+        "fp64_supported": false
+      }
+    },
+    {
+      "id": 3,
+      "name": "APEX_RVV_CC",
+      "type": "RVV10_CV32_SPATZ_NO_FP64",
+      "ctrl_if": "APEX_FU_SOCKET_1CYC_WFE",
+      "data_if": "TCDM_PORT3_1024B_SHARED",
+      "queue_depth": 4,
+      "base_latency_cyc": 16,
+      "features": {
+        "micro_reshuffler": false,
+        "macro_reshuffler": false,
+        "mxfp11_decompressor": false,
+        "dual_channel_rw": false,
+        "lut_sfu_4bank": true,
+        "fused_epilogue": false,
+        "ventaglio_sparse": false,
+        "fp64_supported": false
+      }
+    }
+  ],
+  "bypass_matrix": [
+    {
+      "name": "BYP_XDMA_TO_GEMM_B",
+      "enable": true,
+      "channel_id": 1,
+      "src_fu": 1,
+      "dst_fu": 0,
+      "width_bits": 1024,
+      "skid_fifo_depth": 4,
+      "sync_mode": "HW_VALID_READY"
+    },
+    {
+      "name": "BYP_GEMM_C_TO_VPU",
+      "enable": true,
+      "channel_id": 2,
+      "src_fu": 0,
+      "dst_fu": 2,
+      "width_bits": 512,
+      "skid_fifo_depth": 4,
+      "sync_mode": "HW_VALID_READY"
+    }
+  ],
+  "compiler_policy": {
+    "tcdm_slot_allocation": "PING_PONG_DOUBLE_BUFFER",
+    "bypass_sync_rule": "OMIT_COMPLETION_BARRIER_USE_HW_VALID_READY",
+    "barrier_coloring": "GRAPH_COLORING_0_TO_7",
+    "scheduling": "MODULO_INTERLEAVE_4WAY_SPLIT_QUEUE"
+  }
+}

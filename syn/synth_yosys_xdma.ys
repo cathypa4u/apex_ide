@@ -1,0 +1,20 @@
+# Yosys CMOS Gate-Level Synthesis for Unified xDMA + v3 11-Fmt Decompressor Shell
+read_verilog -sv \
+    rtl/generated/apex_hybrid_cfg_pkg.sv \
+    rtl/decompressor/elastic_fifo.sv \
+    rtl/decompressor/blk_meta_delta_dec.sv \
+    rtl/decompressor/switchable_weight_canon_core.sv \
+    rtl/decompressor/decoder_cluster_top.sv \
+    rtl/decompressor/axi_dma_rr_fetcher.sv \
+    rtl/decompressor/axi_decoder_cluster_top.sv \
+    rtl/apex_macro_reshuffler.sv \
+    rtl/apex_mxfp11_decompressor.sv \
+    rtl/apex_xdma_reshuffler_shell.sv
+hierarchy -check -top apex_xdma_reshuffler_shell
+flatten; proc; opt; fsm; opt; memory; opt
+techmap; opt
+dfflibmap -liberty syn/cmos_cells.lib
+abc -liberty syn/cmos_cells.lib
+clean -purge
+tee -o syn/reports/yosys_apex_xdma_shell_area.rpt stat -liberty syn/cmos_cells.lib
+write_verilog -noattr syn/reports/apex_xdma_shell_netlist.v

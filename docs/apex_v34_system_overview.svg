@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="1100" height="540" fill="#0d1520" rx="12"/>
+  <text x="550" y="34" fill="#e6f1ff" font-size="20" font-weight="bold" text-anchor="middle">APEX-MAGIA-SNAX v34: Hierarchical Cluster &amp; 1-Tile Architecture (16.38 TOPS/Tile @ 1 GHz)</text>
+  <!-- Cluster Host CVA6 -->
+  <rect x="40" y="55" width="1020" height="82" fill="#132238" stroke="#3b82f6" stroke-width="2" rx="8"/>
+  <text x="60" y="80" fill="#93c5fd" font-size="15" font-weight="bold">Cluster / SoC Host Plane: CVA6 (RV64GC, 1 Core per Cluster)</text>
+  <text x="60" y="102" fill="#cbd5e1" font-size="12">• Global Batch Scheduling • PagedAttention 64-bit Physical Block-Table Mgmt • MoE Global Expert Placement • MLIR Ring-Buffer Compilation</text>
+  <text x="60" y="122" fill="#60a5fa" font-size="12">FlooNoC Wide AXI4 (512b, 64 GB/s per Tile) + FractalSync Multi-Tile Hardware Barrier Tree</text>
+
+  <!-- Tile Boundary -->
+  <rect x="40" y="158" width="1020" height="356" fill="#0f1c2e" stroke="#475569" stroke-width="2" rx="10"/>
+  <text x="60" y="182" fill="#f8fafc" font-size="15" font-weight="bold">Inside Single APEX Tile (apex_magia_tile_wrapper, v34 Unified)</text>
+
+  <!-- Control Plane -->
+  <rect x="60" y="198" width="290" height="142" fill="#172554" stroke="#60a5fa" stroke-width="2" rx="8"/>
+  <text x="205" y="220" fill="#bfdbfe" font-size="14" font-weight="bold" text-anchor="middle">Tile Control Plane (A-Plan + v34)</text>
+  <rect x="75" y="232" width="260" height="42" fill="#1e3a8a" stroke="#93c5fd" rx="5"/>
+  <text x="205" y="250" fill="#fff" font-size="12" font-weight="bold" text-anchor="middle">CV32E40X + Zfinx FPU (~55 kGE)</text>
+  <text x="205" y="266" fill="#bfdbfe" font-size="10" text-anchor="middle">1-Write Doorbell | 0-Trap WFE | CV-X-IF</text>
+  <rect x="75" y="282" width="260" height="48" fill="#1e3a8a" stroke="#fbbf24" stroke-width="1.5" rx="5"/>
+  <text x="205" y="300" fill="#fde68a" font-size="12" font-weight="bold" text-anchor="middle">APEX-CMD 256b Fetcher &amp; Sequencer</text>
+  <text x="205" y="316" fill="#fef3c7" font-size="10" text-anchor="middle">3D/4D Loop | PagedKV | MoE | Pred-Skip | Credits</text>
+
+  <!-- xDMA -->
+  <rect x="375" y="198" width="315" height="100" fill="#2e1065" stroke="#a855f7" stroke-width="2" rx="8"/>
+  <text x="532" y="220" fill="#e9d5ff" font-size="14" font-weight="bold" text-anchor="middle">xDMA L2↔L1 Macro Decompressor</text>
+  <text x="532" y="242" fill="#d8b4fe" font-size="11" text-anchor="middle">11-Format Inline Decompressor (MXFP4/8/FP16/BF16)</text>
+  <text x="532" y="260" fill="#d8b4fe" font-size="11" text-anchor="middle">2D Macro-Reshuffler Transpose | AXI4 4KB Split</text>
+  <text x="532" y="278" fill="#fde047" font-size="11" text-anchor="middle">Direct Bypass #1 (1024b + EOT) → GEMM Port B</text>
+
+  <!-- Shared L1 TCDM -->
+  <rect x="375" y="310" width="315" height="82" fill="#083344" stroke="#22d3ee" stroke-width="2" rx="8"/>
+  <text x="532" y="334" fill="#a5f3fc" font-size="14" font-weight="bold" text-anchor="middle">1024KB Shared L1 TCDM (8x 512b SB)</text>
+  <text x="532" y="355" fill="#cffafe" font-size="11" text-anchor="middle">Peak 4096b/4096b R/W | 2-Stage Superbank Xbar</text>
+  <text x="532" y="374" fill="#67e8f9" font-size="10" text-anchor="middle">256b CMD Ring Buffer + Page/MoE Tables + Activations</text>
+
+  <!-- GEMM -->
+  <rect x="715" y="198" width="325" height="194" fill="#431407" stroke="#f97316" stroke-width="2" rx="8"/>
+  <text x="877" y="220" fill="#fed7aa" font-size="14" font-weight="bold" text-anchor="middle">APEX-GEMM Block-DPE (16.38 TOPS)</text>
+  <text x="877" y="244" fill="#ffedd5" font-size="11" text-anchor="middle">8x(4x32x8) 3-Stage Pipelined DPE @ 1 GHz</text>
+  <text x="877" y="264" fill="#ffedd5" font-size="11" text-anchor="middle">2-Bank Ping-Pong RF &amp; 16KB Psum SRAM (0-cyc Swap)</text>
+  <text x="877" y="284" fill="#ffedd5" font-size="11" text-anchor="middle">Bit-Serial Shift-Add: W4A8(1x) / W8A8(2x) / W8A16(4x)</text>
+  <text x="877" y="304" fill="#ffedd5" font-size="11" text-anchor="middle">Decode Dual-Mode: CKG (87.5% Save) / N-Split (Fast)</text>
+  <text x="877" y="328" fill="#fdba74" font-size="11" text-anchor="middle">Port A (1024b) | Port B (1024b/Byp#1) | Port C (512b)</text>
+  <text x="877" y="352" fill="#fde047" font-size="11" text-anchor="middle">Direct Bypass #2 (512b→1024b + EOT) → VPU</text>
+
+  <!-- APEX-VPU + Spatz-CC -->
+  <rect x="60" y="408" width="980" height="90" fill="#052e16" stroke="#22c55e" stroke-width="2" rx="8"/>
+  <text x="550" y="430" fill="#bbf7d0" font-size="14" font-weight="bold" text-anchor="middle">APEX-VPU + Spatz-CC Core Complex (Shared 1024b TCDM Port 3 — NO FlooNoC Port!)</text>
+  <text x="550" y="452" fill="#dcfce7" font-size="11" text-anchor="middle">Mode A: Spatz-CC RVV 1.0 (RoPE / Top-K / Mask)  ↔  2:1 Cycle Arbiter &amp; 16-entry Owner-Tag FIFO  ↔  Mode B: APEX-VPU SSR + Micro-Reshuffler</text>
+  <text x="550" y="474" fill="#86efac" font-size="11" text-anchor="middle">Shared 2-Stage 4-Bank Resident LUT-SFU (128x16b: exp2/rsqrt/silu/gelu)  +  4-Stage Deep-Pipelined Fused Epilogue (RMSNorm / Softmax / SwiGLU)</text>
+</svg>

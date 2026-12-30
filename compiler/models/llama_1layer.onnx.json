@@ -1,0 +1,252 @@
+{
+  "ir_version": 9,
+  "opset_import": [
+    {
+      "domain": "",
+      "version": 18
+    }
+  ],
+  "graph": {
+    "name": "llama_transformer_1layer",
+    "input": [
+      {
+        "name": "x_in",
+        "shape": [
+          64,
+          128
+        ],
+        "dtype": "BF16"
+      }
+    ],
+    "output": [
+      {
+        "name": "y_out",
+        "shape": [
+          64,
+          128
+        ],
+        "dtype": "BF16"
+      }
+    ],
+    "nodes": [
+      {
+        "op_type": "RMSNormalization",
+        "inputs": [
+          "x_in"
+        ],
+        "outputs": [
+          "norm_x"
+        ],
+        "attrs": {
+          "beats": 16
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "norm_x",
+          "W_Q"
+        ],
+        "outputs": [
+          "q"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164260864
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "norm_x",
+          "W_K"
+        ],
+        "outputs": [
+          "k"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164269056
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "norm_x",
+          "W_V"
+        ],
+        "outputs": [
+          "v"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164277248
+        }
+      },
+      {
+        "op_type": "RotaryEmbedding",
+        "inputs": [
+          "q"
+        ],
+        "outputs": [
+          "q_rope"
+        ],
+        "attrs": {
+          "beats": 16,
+          "fn_id": 0
+        }
+      },
+      {
+        "op_type": "KVQuantStore",
+        "inputs": [
+          "k"
+        ],
+        "outputs": [
+          "kv_wb"
+        ],
+        "attrs": {
+          "beats": 8,
+          "l2_addr": 2181038080
+        }
+      },
+      {
+        "op_type": "ScaledDotProductAttention",
+        "inputs": [
+          "q_rope",
+          "k",
+          "v"
+        ],
+        "outputs": [
+          "attn_o"
+        ],
+        "attrs": {
+          "heads": 4,
+          "m_tile": 16,
+          "n_tile": 64
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "attn_o",
+          "W_O"
+        ],
+        "outputs": [
+          "o_proj"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164285440
+        }
+      },
+      {
+        "op_type": "RMSNormalization",
+        "inputs": [
+          "o_proj"
+        ],
+        "outputs": [
+          "post_n"
+        ],
+        "attrs": {
+          "beats": 8
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "post_n",
+          "W_Gate"
+        ],
+        "outputs": [
+          "gate"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164293632
+        }
+      },
+      {
+        "op_type": "SwiGLU",
+        "inputs": [
+          "gate"
+        ],
+        "outputs": [
+          "swig0"
+        ],
+        "attrs": {
+          "beats": 8
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "post_n",
+          "W_Up"
+        ],
+        "outputs": [
+          "up"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164301824
+        }
+      },
+      {
+        "op_type": "SwiGLU",
+        "inputs": [
+          "up"
+        ],
+        "outputs": [
+          "swig1"
+        ],
+        "attrs": {
+          "beats": 8
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "swig0",
+          "W_Down"
+        ],
+        "outputs": [
+          "dn0"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164326400
+        }
+      },
+      {
+        "op_type": "MatMul",
+        "inputs": [
+          "swig1",
+          "W_Down"
+        ],
+        "outputs": [
+          "y_out"
+        ],
+        "attrs": {
+          "m": 64,
+          "n": 128,
+          "k_slices": 4,
+          "l2_addr": 2164334592
+        }
+      }
+    ]
+  }
+}

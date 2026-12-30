@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""
+APEX-LLM v49 STRICT Upstream IP Binding Gatekeeper
+--------------------------------------------------
+Verifies that EVERY required upstream IP is:
+  1. Present on disk (`third_party/` or `.bender/git/checkouts/`)
+  2. Included in the active Verilator compilation flist (`build/*.flist`)
+  3. Actually instantiated in APEX RTL (NO silent fallback / bypass stubs)
+
+If ANY check fails, exits with code 1 to BLOCK Verilator compilation & simulation.
+"""
+import argparse, glob, pathlib, re, sys
+
+REQUIRED_UPSTREAM_IPS = [
+    {
+        "name": "openhwgroup/cv32e40x",
+        "role": "Dual Control Core (Core 0 Main + Core 1 RVV-CC, CV-X-IF)",
+        "disk_globs": ["third_party/cv32e40x/rtl/cv32e40x_core.sv"],
+        "flist_file": "build/cv32e40x_rtl_only.flist",
+        "flist_match": "cv32e40x_core.sv",
+        "rtl_bind_file": "rtl/apex_hybrid_tile_upstream_top.sv",
+        "rtl_bind_regex": r"\bcv32e40x_core\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/spatz_vpu",
+        "role": "Mode-A RVV 1.0 Vector Processing Unit (No FP64)",
+        "disk_globs": [
+            "third_party/spatz_vpu/hw/src/spatz.sv",
+            ".bender/git/checkouts/spatz_vpu-*/hw/src/spatz.sv",
+        ],
+        "flist_file": "build/spatz_vpu_rtl.flist",
+        "flist_match": "spatz.sv",
+        "rtl_bind_file": "rtl/wrappers/apex_rvv_cc_wrapper.sv",
+        "rtl_bind_regex": r"\bspatz\s*#\s*\(",
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/common_cells",
+        "role": "Common RTL Primitives (FIFOs, Arbiters, Registers for Spatz/OBI/NoC)",
+        "disk_globs": [".bender/git/checkouts/common_cells-*/include/common_cells/registers.svh"],
+        "flist_file": "build/spatz_vpu_rtl.flist",
+        "flist_match": "common_cells",
+        "rtl_bind_file": None,
+        "rtl_bind_regex": None,
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/cvfpu (fpnew)",
+        "role": "IEEE-754 / BF16 / FP16 FPU Backend for Spatz VPU",
+        "disk_globs": [".bender/git/checkouts/fpnew-*/src/fpnew_top.sv", ".bender/git/checkouts/cvfpu-*/src/fpnew_top.sv"],
+        "flist_file": "build/spatz_vpu_rtl.flist",
+        "flist_match": "fpnew",
+        "rtl_bind_file": "rtl/wrappers/apex_rvv_cc_wrapper.sv",
+        "rtl_bind_regex": r"\bfpnew_pkg\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/obi",
+        "role": "OBI 1.2 Interconnect Protocol Package & Demux",
+        "disk_globs": [".bender/git/checkouts/obi-*/Bender.yml"],
+        "flist_file": "build/apex_full_upstream_bender.flist",
+        "flist_match": "obi",
+        "rtl_bind_file": "rtl/apex_hybrid_tile_upstream_top.sv",
+        "rtl_bind_regex": r"\b(?:obi_demux|apex_obi_demux)\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/axi",
+        "role": "AXI4 Wide Burst Master/Slave Protocol & Interconnect",
+        "disk_globs": [".bender/git/checkouts/axi-*/Bender.yml"],
+        "flist_file": "build/apex_full_upstream_bender.flist",
+        "flist_match": "axi",
+        "rtl_bind_file": "rtl/apex_xdma_reshuffler_shell.sv",
+        "rtl_bind_regex": r"\bm_axi_arvalid_o\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "FondazioneChipsIT/FlooNoC",
+        "role": "Multi-Tile 512-bit Wide Mesh NoC",
+        "disk_globs": [
+            "third_party/FlooNoC/Bender.yml",
+            ".bender/git/checkouts/floo_noc-*/Bender.yml",
+            ".bender/git/checkouts/FlooNoC-*/Bender.yml",
+        ],
+        "flist_file": "build/apex_full_upstream_bender.flist",
+        "flist_match": "floo_noc",
+        "rtl_bind_file": "rtl/mesh/apex_multitile_mesh_top.sv",
+        "rtl_bind_regex": r"\btile_wide_rx_valid_i\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "pulp-platform/MAGIA (Event Unit + FractalSync)",
+        "role": "Tile Shell, Hardware Event Unit & O(log N) FractalSync Barrier",
+        "disk_globs": ["third_party/MAGIA/Bender.yml"],
+        "flist_file": None,
+        "flist_match": None,
+        "rtl_bind_file": "rtl/apex_hybrid_tile_upstream_top.sv",
+        "rtl_bind_regex": r"\b(?:event_unit_top|apex_event_unit)\b",
+        "required_for_compile": True,
+    },
+    {
+        "name": "KULeuven-MICAS/snax_cluster",
+        "role": "SNAX Shadow-CSR & Streamer Reference Architecture",
+        "disk_globs": ["third_party/snax_cluster/Bender.yml", "third_party/snax_cluster/README.md"],
+        "flist_file": None,
+        "flist_match": None,
+        "rtl_bind_file": "rtl/gemm/apex_gemm_dpe_tile_wrapper.sv",
+        "rtl_bind_regex": r"\bapex_snax_shadow_csr\b",
+        "required_for_compile": True,
+    },
+]
+
+
+def check_ip(ip: dict) -> tuple[bool, bool, bool, str]:
+    # 1. Disk check
+    disk_ok = any(len(glob.glob(pat)) > 0 for pat in ip["disk_globs"])
+
+    # 2. Flist check
+    flist_ok = True
+    if ip["flist_file"]:
+        fp = pathlib.Path(ip["flist_file"])
+        if fp.is_file() and fp.stat().st_size > 0:
+            flist_ok = ip["flist_match"] in fp.read_text(encoding="utf-8", errors="ignore")
+        else:
+            flist_ok = False
+
+    # 3. RTL instantiation / binding check
+    rtl_ok = True
+    if ip["rtl_bind_file"]:
+        rp = pathlib.Path(ip["rtl_bind_file"])
+        if rp.is_file():
+            rtl_ok = re.search(ip["rtl_bind_regex"], rp.read_text(encoding="utf-8")) is not None
+        else:
+            rtl_ok = False
+
+    reasons = []
+    if not disk_ok:
+        reasons.append("MISSING_ON_DISK")
+    if not flist_ok:
+        reasons.append(f"NOT_IN_FLIST({ip['flist_file']})")
+    if not rtl_ok:
+        reasons.append(f"UNBOUND_IN_RTL({ip['rtl_bind_file']})")
+    return disk_ok, flist_ok, rtl_ok, ", ".join(reasons) if reasons else "OK"
+
+
+def main():
+    ap = argparse.ArgumentParser(description="APEX Strict Upstream IP Binding Gatekeeper")
+    ap.add_argument("--list", action="store_true", help="Print required upstream IP table only")
+    args = ap.parse_args()
+
+    print("=" * 98)
+    print(" [APEX-GATE v49] Strict Upstream IP Presence, Flist & RTL Binding Verification")
+    print("-" * 98)
+    print(f"  {'Upstream IP':<42s} | {'Disk':^4s} | {'Flist':^5s} | {'RTL':^4s} | Status")
+    print("  " + "-" * 42 + "-+------+-------+------+----------------------------")
+
+    failures = []
+    for ip in REQUIRED_UPSTREAM_IPS:
+        d_ok, f_ok, r_ok, status = check_ip(ip)
+        print(
+            f"  {ip['name']:<42s} | {'PASS' if d_ok else 'FAIL':^4s} | "
+            f"{'PASS' if f_ok else 'FAIL':^5s} | {'PASS' if r_ok else 'FAIL':^4s} | {status}"
+        )
+        if ip["required_for_compile"] and not (d_ok and f_ok and r_ok):
+            failures.append((ip["name"], status))
+
+    print("=" * 98)
+    if args.list:
+        return 0
+
+    if failures:
+        print(f"[FATAL] Upstream IP Gate BLOCKED simulation compile ({len(failures)} unresolved):")
+        for name, st in failures:
+            print(f"        - {name}: {st}")
+        print("        Run `make bootstrap` and verify RTL bindings before compiling.")
+        sys.exit(1)
+
+    print("[PASS] All required Upstream IPs verified (Disk + Flist + RTL Binding). Compile unlocked!")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

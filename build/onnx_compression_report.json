@@ -1,0 +1,98 @@
+{
+  "rtl_formats_module_loaded": true,
+  "bit_exact_roundtrip_pass": true,
+  "total_fp16_bytes": 262144,
+  "total_mxfp4_bytes": 69632,
+  "mxfp4_compression_ratio": 3.76,
+  "mxfp4_avg_sqnr_db": 13.83,
+  "total_w2_bytes": 36864,
+  "w2_compression_ratio": 7.11,
+  "effective_l2_bw_gbs_mxfp4": 240.9,
+  "effective_l2_bw_gbs_w2": 455.1,
+  "layers": {
+    "W_Down": {
+      "shape": [
+        128,
+        256
+      ],
+      "fp16_bytes": 65536,
+      "mxfp4_bytes": 17408,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 9216,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.92
+    },
+    "W_Gate": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 14.01
+    },
+    "W_K": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.74
+    },
+    "W_O": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.92
+    },
+    "W_Q": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.93
+    },
+    "W_Up": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.67
+    },
+    "W_V": {
+      "shape": [
+        128,
+        128
+      ],
+      "fp16_bytes": 32768,
+      "mxfp4_bytes": 8704,
+      "mxfp4_ratio": 3.76,
+      "w2_bytes": 4608,
+      "w2_ratio": 7.11,
+      "mxfp4_sqnr_db": 13.65
+    }
+  }
+}

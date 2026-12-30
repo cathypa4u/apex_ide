@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 400" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="1100" height="400" fill="#0d1520" rx="12"/>
+  <text x="550" y="32" fill="#e6f1ff" font-size="19" font-weight="bold" text-anchor="middle">v34 FU-to-FU Tile Chaining &amp; Direct Bypass Protocol (Zero-Ambiguity Sync)</text>
+
+  <!-- Producer xDMA -->
+  <rect x="40" y="70" width="260" height="140" fill="#2e1065" stroke="#a855f7" stroke-width="2" rx="8"/>
+  <text x="170" y="96" fill="#e9d5ff" font-size="14" font-weight="bold" text-anchor="middle">Producer: xDMA</text>
+  <text x="55" y="122" fill="#d8b4fe" font-size="11">• dst_ch = CH_BYPASS_XDMA_B</text>
+  <text x="55" y="142" fill="#d8b4fe" font-size="11">• tile_slot = k % 2</text>
+  <text x="55" y="162" fill="#fde047" font-size="11">• eot_mark = 1 (last beat tag)</text>
+  <text x="55" y="182" fill="#a7f3d0" font-size="11">• sig_evt_mask = EVT_XDMA</text>
+
+  <!-- Arrow 1 -->
+  <line x1="300" y1="140" x2="415" y2="140" stroke="#facc15" stroke-width="3" stroke-dasharray="6,4"/>
+  <text x="357" y="126" fill="#fde047" font-size="11" font-weight="bold" text-anchor="middle">Bypass #1</text>
+  <text x="357" y="158" fill="#fef08a" font-size="10" text-anchor="middle">1024b + EOT</text>
+
+  <!-- GEMM -->
+  <rect x="420" y="70" width="260" height="140" fill="#431407" stroke="#f97316" stroke-width="2" rx="8"/>
+  <text x="550" y="96" fill="#fed7aa" font-size="14" font-weight="bold" text-anchor="middle">Compute: APEX-GEMM</text>
+  <text x="435" y="122" fill="#ffedd5" font-size="11">• src_b_ch = CH_BYPASS_XDMA_B</text>
+  <text x="435" y="142" fill="#ffedd5" font-size="11">• dst_ch   = CH_BYPASS_GEMM_C</text>
+  <text x="435" y="162" fill="#fde047" font-size="11">• Lockstep Ready/Valid + EOT</text>
+  <text x="435" y="182" fill="#a7f3d0" font-size="11">• sig_evt_mask = EVT_GEMM</text>
+
+  <!-- Arrow 2 -->
+  <line x1="680" y1="140" x2="795" y2="140" stroke="#facc15" stroke-width="3" stroke-dasharray="6,4"/>
+  <text x="737" y="126" fill="#fde047" font-size="11" font-weight="bold" text-anchor="middle">Bypass #2</text>
+  <text x="737" y="158" fill="#fef08a" font-size="10" text-anchor="middle">512b→1024b+EOT</text>
+
+  <!-- Consumer VPU -->
+  <rect x="800" y="70" width="260" height="140" fill="#052e16" stroke="#22c55e" stroke-width="2" rx="8"/>
+  <text x="930" y="96" fill="#bbf7d0" font-size="14" font-weight="bold" text-anchor="middle">Consumer: APEX-VPU</text>
+  <text x="815" y="122" fill="#dcfce7" font-size="11">• src_a_ch = CH_BYPASS_GEMM_C</text>
+  <text x="815" y="142" fill="#dcfce7" font-size="11">• 4-Stage Epilogue + LUT-SFU</text>
+  <text x="815" y="162" fill="#fde047" font-size="11">• TCDM Writeback (Port 3, 1024b)</text>
+  <text x="815" y="182" fill="#a7f3d0" font-size="11">• sig_evt_mask = EVT_VPU</text>
+
+  <!-- Bottom Mechanism Summary -->
+  <rect x="40" y="240" width="1020" height="135" fill="#132238" stroke="#38bdf8" stroke-width="2" rx="8"/>
+  <text x="60" y="266" fill="#7dd3fc" font-size="14" font-weight="bold">How FUs Identify Exact Chaining Target Tiles (3-Level HW Guarantee)</text>
+  <text x="60" y="292" fill="#e2e8f0" font-size="12">1. Monotonic 4-bit Event Credit Counters (credit_cnt_q[0..3]): Replaces 1-bit sticky pulses. Producer increments credit on tile EOT; Consumer decrements on pop.</text>
+  <text x="60" y="316" fill="#e2e8f0" font-size="12">2. Program-Order FIFO Pairing + Double-Buffer Slot Tag (tile_slot[1:0]): k-th Producer tile pairs 1:1 with k-th Consumer tile; slot k%2 prevents RAW/WAR hazards.</text>
+  <text x="60" y="340" fill="#e2e8f0" font-size="12">3. Direct Bypass Stream Channel + EOT Sideband: Ready/Valid handshake locks beats 1:1; EOT bit marks exact tile boundary so Tile k &amp; k+1 never mix.</text>
+  <text x="60" y="362" fill="#fde047" font-size="11">Result: Zero TCDM round-trip on Bypass #1/#2, zero ambiguity on double-buffered TCDM chaining, and 100% deterministic SNAX-MLIR lowering.</text>
+</svg>

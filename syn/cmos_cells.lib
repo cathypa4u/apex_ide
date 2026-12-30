@@ -1,0 +1,18 @@
+/* Normalized Gate-Equivalent (GE) Standard Cell Liberty Library (NAND2 = 1.0 GE) */
+library(ge_cmos_cells) {
+  delay_model : table_lookup;
+  time_unit : "1ns"; voltage_unit : "1V"; current_unit : "1mA"; capacitive_load_unit(1, pf);
+  cell(INV)   { area: 0.5;  pin(A){direction:input;} pin(Y){direction:output; function:"A'";} }
+  cell(BUF)   { area: 1.0;  pin(A){direction:input;} pin(Y){direction:output; function:"A";} }
+  cell(NAND2) { area: 1.0;  pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A*B)'";} }
+  cell(NOR2)  { area: 1.0;  pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A+B)'";} }
+  cell(AND2)  { area: 1.25; pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A*B)";} }
+  cell(OR2)   { area: 1.25; pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A+B)";} }
+  cell(XOR2)  { area: 2.25; pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A^B)";} }
+  cell(XNOR2) { area: 2.25; pin(A){direction:input;} pin(B){direction:input;} pin(Y){direction:output; function:"(A^B)'";} }
+  cell(MUX2)  { area: 2.25; pin(A){direction:input;} pin(B){direction:input;} pin(S){direction:input;} pin(Y){direction:output; function:"(A*S')+(B*S)";} }
+  cell(AOI21) { area: 1.25; pin(A){direction:input;} pin(B){direction:input;} pin(C){direction:input;} pin(Y){direction:output; function:"((A*B)+C)'";} }
+  cell(OAI21) { area: 1.25; pin(A){direction:input;} pin(B){direction:input;} pin(C){direction:input;} pin(Y){direction:output; function:"((A+B)*C)'";} }
+  cell(DFF)   { area: 4.5;  ff(IQ,IQN){clocked_on:C; next_state:D;} pin(C){direction:input;clock:true;} pin(D){direction:input;} pin(Q){direction:output;function:"IQ";} }
+  cell(DFFR)  { area: 5.0;  ff(IQ,IQN){clocked_on:C; next_state:D; clear:"RN'";} pin(C){direction:input;clock:true;} pin(RN){direction:input;} pin(D){direction:input;} pin(Q){direction:output;function:"IQ";} }
+}

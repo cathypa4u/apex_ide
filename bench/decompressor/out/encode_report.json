@@ -1,0 +1,11 @@
+{
+  "format": "FP16_E5M10",
+  "bypass": false,
+  "axi_data_w": 512,
+  "architecture": "2x32w (2x512b AXI)",
+  "blocks_per_cluster": 32,
+  "raw_bpw": 16.0,
+  "payload_bpw": 13.611,
+  "axi_bpw": 16.0,
+  "savings_axi_pct": 0.0
+}
