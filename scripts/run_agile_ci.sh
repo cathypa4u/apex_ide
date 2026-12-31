@@ -18,6 +18,7 @@ TILE_RTL=(
   rtl/gemm/apex_blk_dpe_unit.sv
   rtl/gemm/apex_gemm_dpe_array.sv
   rtl/gemm/apex_gemm_dpe_tile_wrapper.sv
+  rtl/common/apex_fifo_rf_1r1w.sv
   rtl/decompressor/elastic_fifo.sv
   rtl/decompressor/blk_meta_delta_dec.sv
   rtl/decompressor/switchable_weight_canon_core.sv

@@ -157,36 +157,20 @@ module apex_floo_noc_2x2_wide
   genvar gt;
   generate
     for (gt = 0; gt < N_TILES; gt++) begin : gen_eject_fifo
-      logic [DATA_W-1:0]      mem_q [0:EJECT_FIFO_DEPTH-1];
-      logic [EJECT_PTR_W-1:0] wptr_q, rptr_q;
-      logic [EJECT_PTR_W:0]   cnt_q;
-      wire full  = (cnt_q == EJECT_FIFO_DEPTH[EJECT_PTR_W:0]);
-      wire empty = (cnt_q == '0);
-      wire push  = ej_in_valid[gt] && !full;
-      wire pop   = !empty && tile_wide_rx_ready_i[gt];
-      assign ej_in_ready[gt]          = !full;
-      assign tile_wide_rx_valid_o[gt] = !empty;
-      assign tile_wide_rx_data_o[gt]  = mem_q[rptr_q];
-      always_ff @(posedge clk_i or negedge rst_ni) begin
-        if (!rst_ni) begin
-          wptr_q <= '0;
-          rptr_q <= '0;
-          cnt_q  <= '0;
-        end else begin
-          if (push) begin
-            mem_q[wptr_q] <= ej_in_data[gt];
-            wptr_q        <= wptr_q + EJECT_PTR_W'(1);
-          end
-          if (pop) begin
-            rptr_q <= rptr_q + EJECT_PTR_W'(1);
-          end
-          unique case ({push, pop})
-            2'b10:   cnt_q <= cnt_q + (EJECT_PTR_W+1)'(1);
-            2'b01:   cnt_q <= cnt_q - (EJECT_PTR_W+1)'(1);
-            default: cnt_q <= cnt_q;
-          endcase
-        end
-      end
+      apex_fifo_rf_1r1w #(
+        .DATA_W ( DATA_W           ),
+        .DEPTH  ( EJECT_FIFO_DEPTH )
+      ) u_eject_fifo (
+        .clk_i      ( clk_i                    ),
+        .rst_ni     ( rst_ni                   ),
+        .flush_i    ( 1'b0                     ),
+        .wr_valid_i ( ej_in_valid[gt]          ),
+        .wr_ready_o ( ej_in_ready[gt]          ),
+        .wr_data_i  ( ej_in_data[gt]           ),
+        .rd_valid_o ( tile_wide_rx_valid_o[gt] ),
+        .rd_ready_i ( tile_wide_rx_ready_i[gt] ),
+        .rd_data_o  ( tile_wide_rx_data_o[gt]  )
+      );
     end
   endgenerate
 

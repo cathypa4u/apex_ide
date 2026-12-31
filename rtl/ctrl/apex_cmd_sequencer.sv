@@ -88,9 +88,11 @@ module apex_cmd_sequencer (
     logic [63:0] page_off;
     logic [15:0] exp_id;
     logic [63:0] exp_off;
+    logic        moe_byp1_ok;
     page_off      = 64'd0;
     exp_id        = 16'd0;
     exp_off       = 64'd0;
+    moe_byp1_ok   = (cur_cmd_q[191:180] >= ({4'd0, cur_cmd_q[167:160]} << 3));
     in_ready_o    = 1'b0;
     out_valid_o   = 1'b0;
     out_cmd_o     = cur_cmd_q;
@@ -165,7 +167,7 @@ module apex_cmd_sequencer (
         out_cmd_o[3:0]    = FU_XDMA;
         out_cmd_o[7:4]    = 4'd0;
         out_cmd_o[95:32]  = cur_cmd_q[95:32] + exp_off;
-        out_cmd_o[25:24]  = CH_BYPASS_XDMA_B;
+        out_cmd_o[25:24]  = moe_byp1_ok ? CH_BYPASS_XDMA_B : CH_TCDM;
         out_cmd_o[27:26]  = idx_b_q[1:0];
         out_cmd_o[31]     = 1'b1;
         out_cmd_o[11:8]   = moe_first_q ? cur_cmd_q[11:8] : 4'b0000;
@@ -178,11 +180,11 @@ module apex_cmd_sequencer (
         out_cmd_o[3:0]    = FU_GEMM;
         out_cmd_o[7:4]    = 4'd0;
         out_cmd_o[95:32]  = {32'd0, cur_cmd_q[159:128]};
-        out_cmd_o[23:22]  = CH_BYPASS_XDMA_B;
+        out_cmd_o[23:22]  = moe_byp1_ok ? CH_BYPASS_XDMA_B : CH_TCDM;
         out_cmd_o[25:24]  = CH_BYPASS_GEMM_C;
         out_cmd_o[27:26]  = idx_b_q[1:0];
         out_cmd_o[31]     = 1'b1;
-        out_cmd_o[11:8]   = 4'b0000;
+        out_cmd_o[11:8]   = moe_byp1_ok ? 4'b0000 : 4'b0010;
         out_cmd_o[15:12]  = 4'b0001;
       end
 

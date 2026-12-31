@@ -77,33 +77,85 @@ def parse_mlir(path: pathlib.Path) -> List[OpNode]:
         ops.append(OpNode(len(ops), res, op_kind, fu, attrs, operands, est_cyc=cyc))
     return ops
 
+def sb_pair(addr: int) -> int:
+    """Matches apex_tcdm_superbank_xbar.sv XOR-swizzled dual-superbank pair ID {0, 2, 4, 6}."""
+    return ((addr >> 6) ^ (addr >> 9)) & 0x6
+
 def pass1_tcdm_slot_alloc(ops: List[OpNode], sb_color: bool = False) -> Dict[str, int]:
-    """Pass 1: Liveness-aware TCDM Ping-Pong Virtual Slot Allocation (4KB slots + optional Superbank Coloring)."""
+    """Pass 1: Liveness-aware TCDM Ping-Pong Virtual Slot Allocation + XOR-swizzled Superbank Coloring."""
     tensor_addr: Dict[str, int] = {"%x_in": 0x0000}
+    consumers: Dict[str, List[OpNode]] = {}
+    for op in ops:
+        for arg in op.operands:
+            consumers.setdefault(arg, []).append(op)
+
     next_slot = 1
     xdma_slot = 0
+    last_xdma_pair = -1
+    xdma_pool = [0x4000, 0x4400, 0x4800, 0x4C00] # PIC-compatible under BASE_W_SCRATCH
+
     for op in ops:
-        if op.op_kind == "apex.xdma_load":
-            # Weight scratch ping-pong (natural XOR-swizzled disjoint Dual-Superbanks)
-            addr = 0x4000 if (xdma_slot % 2 == 0) else 0x4800
-            xdma_slot += 1
-        elif op.op_kind == "apex.xdma_store":
-            addr = op.attrs.get("l2_addr", 0x82000000)
-        else:
-            # 0x0400 stride cycles addr[11:9] -> {0,2,4,6} across all 4 Dual-Superbanks under XOR swizzle
-            addr = 0x1000 + (next_slot % 12) * 0x0400
-            next_slot += 1
-        tensor_addr[op.res] = addr
-        op.dst_addr = addr
         if len(op.operands) >= 1:
             op.src_a_addr = tensor_addr.get(op.operands[0], 0x1000)
-        if len(op.operands) >= 2:
+        if op.op_kind == "apex.matmul" and len(op.operands) >= 2:
             op.src_b_addr = tensor_addr.get(op.operands[1], 0x4000)
-        if op.op_kind == "apex.xdma_load":
+        elif op.op_kind == "apex.xdma_load":
             op.src_a_addr = op.attrs.get("l2_addr", 0x81000000)
         elif op.op_kind == "apex.xdma_store":
             op.src_a_addr = op.attrs.get("l2_addr", 0x82000000)
-            op.dst_addr = tensor_addr.get(op.operands[0], 0x3800)
+
+        if op.op_kind == "apex.xdma_load":
+            if sb_color:
+                forbidden = {
+                    sb_pair(tensor_addr[arg])
+                    for c in consumers.get(op.res, [])
+                    if c.op_kind == "apex.matmul"
+                    for arg in c.operands
+                    if arg != op.res and arg in tensor_addr
+                }
+                if last_xdma_pair >= 0:
+                    forbidden.add(last_xdma_pair)
+                addr = xdma_pool[xdma_slot % len(xdma_pool)]
+                for k in range(len(xdma_pool)):
+                    cand = xdma_pool[(xdma_slot + k) % len(xdma_pool)]
+                    if sb_pair(cand) not in forbidden:
+                        addr = cand
+                        break
+                last_xdma_pair = sb_pair(addr)
+            else:
+                addr = 0x4000 if (xdma_slot % 2 == 0) else 0x4800
+            xdma_slot += 1
+        elif op.op_kind == "apex.xdma_store":
+            addr = tensor_addr.get(op.operands[0], 0x3800) if op.operands else 0x3800
+        else:
+            if sb_color:
+                forbidden = set()
+                if len(op.operands) >= 1 and op.operands[0] in tensor_addr:
+                    forbidden.add(sb_pair(tensor_addr[op.operands[0]]))
+                if op.op_kind == "apex.matmul" and len(op.operands) >= 2 and op.operands[1] in tensor_addr:
+                    forbidden.add(sb_pair(tensor_addr[op.operands[1]]))
+                for c in consumers.get(op.res, []):
+                    if c.op_kind == "apex.matmul":
+                        for arg in c.operands:
+                            if arg != op.res and arg in tensor_addr:
+                                forbidden.add(sb_pair(tensor_addr[arg]))
+                addr = 0x1000 + (next_slot % 12) * 0x0400
+                for k in range(11):
+                    s = ((next_slot + k - 1) % 11) + 1
+                    cand = 0x1000 + s * 0x0400
+                    if sb_pair(cand) not in forbidden:
+                        addr = cand
+                        next_slot = s + 1
+                        break
+                else:
+                    next_slot += 1
+            else:
+                addr = 0x1000 + (next_slot % 12) * 0x0400
+                next_slot += 1
+
+        if op.op_kind != "apex.xdma_store":
+            tensor_addr[op.res] = addr
+        op.dst_addr = addr
     return tensor_addr
 
 def compile_naive(ops_orig: List[OpNode]) -> List[OpNode]:
@@ -128,11 +180,153 @@ def compile_naive(ops_orig: List[OpNode]) -> List[OpNode]:
         credit_avail[op.fu] += 1
     return ops
 
+def _split_streaming_prologue(ops: List[OpNode]) -> List[OpNode]:
+    """Split initial VPU prologue norm (e.g., %norm_x, beats>=8) into two streaming micro-tiles."""
+    if not ops or ops[0].op_kind != "apex.vpu_epilogue":
+        return ops
+    p = ops[0]
+    orig_beats = p.attrs.get("beats", 0)
+    if orig_beats < 8:
+        return ops
+    cons = [op for op in ops[1:] if p.res in op.operands]
+    if len(cons) < 2 or not all(c.op_kind == "apex.matmul" for c in cons):
+        return ops
+
+    p0_attrs = dict(p.attrs)
+    p1_attrs = dict(p.attrs)
+    p0_attrs["beats"] = 4
+    p1_attrs["beats"] = orig_beats - 4
+    p0_res = f"{p.res}_p0"
+    p0 = OpNode(0, p0_res, p.op_kind, p.fu, p0_attrs, list(p.operands), est_cyc=p0_attrs["beats"] * 3)
+    p1 = OpNode(1, p.res, p.op_kind, p.fu, p1_attrs, list(p.operands) + [p0_res], est_cyc=p1_attrs["beats"] * 3)
+    # First consumer (%q) starts immediately once p0 completes; remaining (%k, %v) wait on p1
+    first_c = cons[0]
+    first_c.operands = [p0_res if a == p.res else a for a in first_c.operands]
+    new_ops = [p0, p1] + ops[1:]
+    for i, op in enumerate(new_ops):
+        op.idx = i
+    return new_ops
+
+def pass1_post_sched_sb_color(sched: List[OpNode]) -> Dict[str, int]:
+    """Post-schedule phase-aware XOR-swizzled superbank coloring.
+
+    Enforces all three hardware concurrency invariants in apex_gemm_dpe_tile_wrapper.sv:
+      1) Within-GEMM overlapped preload: sb_pair(A + 0x400) != sb_pair(B)
+      2) Cross-Command preload: sb_pair(gn.A) != sb_pair(g.B + (k_slices - 1) * 0x400)
+      3) Background C-drain (byp_c == 0): sb_pair(gp.C) not in {sb_pair(g.A + 0x400), sb_pair(g.B)}
+    """
+    gemm_seq = [op for op in sched if op.op_kind == "apex.matmul"]
+    last_use: Dict[str, int] = {}
+    for i, op in enumerate(sched):
+        for a in op.operands:
+            last_use[a] = i
+
+    tensor_addr: Dict[str, int] = {"%x_in": 0x0000}
+    act_pool = [0x1000 + s * 0x0400 for s in range(0, 12)]  # 12 slots, 3 per sb_pair, PIC-safe <= 0x3FFF
+    xdma_pool = [0x4000, 0x4400, 0x4800, 0x4C00]             # PIC-safe under BASE_W_SCRATCH (<= 0x0FFF)
+    slot_free_at: Dict[int, int] = {a: -1 for a in act_pool + xdma_pool}
+
+    def forbidden_sb_for(res: str):
+        hard = set()
+        drain = set()
+        for g_idx, g in enumerate(gemm_seq):
+            a_sym = g.operands[0] if len(g.operands) >= 1 else None
+            b_sym = g.operands[1] if len(g.operands) >= 2 else None
+            ks = g.attrs.get("k_slices", 4)
+            # 1) Within-GEMM overlapped preload: A(K+1) != B(K)
+            if res == b_sym and a_sym in tensor_addr:
+                hard.add((sb_pair(tensor_addr[a_sym]) + 2) & 0x6)
+            if res == a_sym and b_sym in tensor_addr:
+                hard.add((sb_pair(tensor_addr[b_sym]) - 2) & 0x6)
+            # 2) Cross-Command preload: gn.A != g.B_last
+            if g_idx + 1 < len(gemm_seq):
+                gn = gemm_seq[g_idx + 1]
+                na_sym = gn.operands[0] if len(gn.operands) >= 1 else None
+                if res == na_sym and b_sym in tensor_addr:
+                    hard.add(sb_pair(tensor_addr[b_sym] + (ks - 1) * 0x400))
+                if res == b_sym and na_sym in tensor_addr:
+                    hard.add((sb_pair(tensor_addr[na_sym]) - (ks - 1) * 2) & 0x6)
+            # 3) Background C-drain (byp_c == 0) vs next GEMM A(K+1) and B(K)
+            if g_idx > 0:
+                gp = gemm_seq[g_idx - 1]
+                if gp.byp_c == 0:
+                    if res == gp.res:
+                        if a_sym in tensor_addr:
+                            drain.add((sb_pair(tensor_addr[a_sym]) + 2) & 0x6)
+                        if b_sym in tensor_addr:
+                            drain.add(sb_pair(tensor_addr[b_sym]))
+                    if res == a_sym and gp.res in tensor_addr:
+                        drain.add((sb_pair(tensor_addr[gp.res]) - 2) & 0x6)
+                    if res == b_sym and gp.res in tensor_addr:
+                        drain.add(sb_pair(tensor_addr[gp.res]))
+        return hard, drain
+
+    for idx, op in enumerate(sched):
+        if op.op_kind == "apex.xdma_store":
+            continue
+        pool = xdma_pool if op.op_kind == "apex.xdma_load" else act_pool
+        hard, drain = forbidden_sb_for(op.res)
+        soft_forb = {sb_pair(tensor_addr[a]) for a in op.operands if a in tensor_addr}
+        best = min(
+            pool,
+            key=lambda s: (
+                1 if slot_free_at[s] >= idx else 0,
+                1 if sb_pair(s) in hard else 0,
+                1 if sb_pair(s) in drain else 0,
+                1 if sb_pair(s) in soft_forb else 0,
+                slot_free_at[s],
+                s,
+            ),
+        )
+        tensor_addr[op.res] = best
+        slot_free_at[best] = last_use.get(op.res, idx)
+        op.dst_addr = best
+
+    # 3-pass fixpoint re-coloring across ALL allocated ops to resolve late-allocated neighbors
+    for _ in range(3):
+        changed = False
+        for idx, op in enumerate(sched):
+            if op.op_kind == "apex.xdma_store" or op.res not in tensor_addr:
+                continue
+            hard, drain = forbidden_sb_for(op.res)
+            cur_sb = sb_pair(tensor_addr[op.res])
+            if cur_sb in hard or cur_sb in drain:
+                pool = xdma_pool if op.op_kind == "apex.xdma_load" else act_pool
+                lu = last_use.get(op.res, idx)
+                live_slots = {
+                    tensor_addr[o.res]
+                    for j, o in enumerate(sched)
+                    if o.res in tensor_addr and o.res != op.res and j <= lu and last_use.get(o.res, j) >= idx
+                }
+                cands = [s for s in pool if s not in live_slots and sb_pair(s) not in hard and sb_pair(s) not in drain]
+                if not cands and cur_sb in hard:
+                    cands = [s for s in pool if s not in live_slots and sb_pair(s) not in hard]
+                if cands:
+                    tensor_addr[op.res] = cands[0]
+                    op.dst_addr = cands[0]
+                    changed = True
+        if not changed:
+            break
+
+    for op in sched:
+        if op.op_kind == "apex.xdma_load":
+            op.src_a_addr = op.attrs.get("l2_addr", 0x81000000)
+        elif op.op_kind == "apex.xdma_store":
+            op.src_a_addr = op.attrs.get("l2_addr", 0x82000000)
+            op.dst_addr = tensor_addr.get(op.operands[0], 0x3800) if op.operands else 0x3800
+        else:
+            if len(op.operands) >= 1:
+                op.src_a_addr = tensor_addr.get(op.operands[0], 0x1000)
+            if op.op_kind == "apex.matmul" and len(op.operands) >= 2:
+                op.src_b_addr = tensor_addr.get(op.operands[1], 0x4000)
+    return tensor_addr
+
+
 def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
     """4-Pass Optimizing MLIR Lowering (Target-Driven from apex_compiler_target.json)."""
     import copy
     ops = copy.deepcopy(ops_orig)
-    pass1_tcdm_slot_alloc(ops, sb_color=True)
+    ops = _split_streaming_prologue(ops)
 
     # v45: Bind Static KV Mixed-Type Policy (Compiler) + Dynamic Tier-2 Auto (Runtime) on xDMA Write Path
     kv_cfg = target.get("cmd_ctrl", {}).get("kv_compressor", {})
@@ -153,18 +347,16 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
         for a in op.operands:
             use_cnt[a] = use_cnt.get(a, 0) + 1
 
-    # Pass 2: Stream Bypass Promotion (Deadlock-Free!)
+    # Pass 2: Stream Bypass Promotion (Strict Producer/Consumer Pairing — Deadlock-Free!)
     bypass_edges = set()
     for op in ops:
-        # Bypass #1: 1:1 xdma_load -> matmul operand B
+        # Bypass #1: 1:1 xdma_load -> matmul operand B (ONLY when beats >= k_slices * 8!)
         if has_byp1 and op.op_kind == "apex.matmul" and len(op.operands) == 2:
             p_b = prod.get(op.operands[1])
-            if p_b and p_b.op_kind == "apex.xdma_load" and use_cnt.get(p_b.res, 0) == 1:
+            req_beats = op.attrs.get("k_slices", 4) * 8
+            if p_b and p_b.op_kind == "apex.xdma_load" and use_cnt.get(p_b.res, 0) == 1 and p_b.attrs.get("beats", 16) >= req_beats:
                 op.byp_b = 1
-                # Only tag self-directed Bypass #1 FIFO when producer beats cover consumer K-slices
-                req_beats = op.attrs.get("k_slices", 4) * 8
-                if p_b.attrs.get("beats", 16) >= req_beats:
-                    p_b.byp_dst = 1
+                p_b.byp_dst = 1
                 bypass_edges.add((p_b.res, op.res))
         # Bypass #2: 1:1 matmul -> vpu_epilogue (Softmax / RMSNorm / SwiGLU)
         if has_byp2 and op.op_kind == "apex.vpu_epilogue" and len(op.operands) == 1:
@@ -174,12 +366,10 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
                 op.byp_in_vpu = 1
                 bypass_edges.add((p_a.res, op.res))
 
-    # Pass 4: Consumer-Driven Bounded-Lookahead Latency-Hiding Scheduler
-    # Prevents filling the 4-deep xDMA fetcher queue and HoL-blocking GEMM/VPU!
+    # Pass 4: Cycle-Aware FU Readiness & Latency-Hiding Scheduler
     remaining = list(ops)
     done_res = {"%x_in"}
 
-    # Identify which ops directly or indirectly feed a matmul operand
     consumers: Dict[str, List[OpNode]] = {}
     for op in ops:
         for arg in op.operands:
@@ -188,24 +378,44 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
     def unblocks_matmul(op: OpNode) -> bool:
         return any(c.op_kind == "apex.matmul" for c in consumers.get(op.res, []))
 
-    # Bottom-up critical-path depth to graph sink (prioritizes %s3->%p3->%attn_o->%o_proj over leaf ops)
+    # Bottom-up critical-path depth to graph sink
     crit_depth: Dict[str, int] = {}
     for op in reversed(ops):
         crit_depth[op.res] = 1 + max((crit_depth.get(c.res, 0) for c in consumers.get(op.res, [])), default=0)
 
-    # Precompute earliest matmul index consuming each Bypass #1 xdma_load
-    xdma_consumer_idx: Dict[str, int] = {}
-    for op in ops:
-        if op.op_kind == "apex.matmul":
-            for arg in op.operands:
-                p = prod.get(arg)
-                if p and p.op_kind == "apex.xdma_load" and p.byp_dst == 1:
-                    xdma_consumer_idx[p.res] = min(xdma_consumer_idx.get(p.res, op.idx), op.idx)
+    xdma_cons_idx: Dict[str, int] = {
+        op.res: min((c.idx for c in consumers.get(op.res, [])), default=op.idx)
+        for op in ops
+        if op.op_kind == "apex.xdma_load"
+    }
+
+    reaches_matmul: Dict[str, bool] = {}
+    for op in reversed(ops):
+        reaches_matmul[op.res] = (op.op_kind == "apex.matmul") or any(
+            reaches_matmul.get(c.res, False) for c in consumers.get(op.res, [])
+        )
+
+    fu_free: Dict[int, int] = {FU_GEMM: 0, FU_XDMA: 0, FU_VPU: 0, FU_RVV: 0}
+    est_done: Dict[str, int] = {"%x_in": 0}
+    est_comp_done: Dict[str, int] = {"%x_in": 0}
+    gemm_started = False
+
+    def dep_ready_t(op: OpNode, xcmd_lead: bool = False) -> int:
+        ts = [0]
+        for a in op.operands:
+            p = prod.get(a)
+            if p is None:
+                continue
+            if p.fu == op.fu or (a, op.res) in bypass_edges:
+                ts.append(est_comp_done.get(a, 0))
+            else:
+                lead = 15 if (xcmd_lead and op.op_kind == "apex.matmul" and gemm_started) else 0
+                ts.append(est_done.get(a, 0) + lead)
+        return max(ts)
 
     xdma_in_flight = 0
-    last_gemm_res: Optional[str] = None
+    vpu_credit_q: List[str] = []
     sched: List[OpNode] = []
-    sched_pos: Dict[str, int] = {}
     while remaining:
         ready = [
             op for op in remaining
@@ -215,45 +425,74 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             sched.extend(remaining)
             break
 
-        def has_recent_vpu_rvv_dep(op: OpNode) -> int:
-            cur_idx = len(sched)
-            for a in op.operands:
-                p = prod.get(a)
-                if p and p.fu in (FU_VPU, FU_RVV) and (a, op.res) not in bypass_edges:
-                    if (cur_idx - sched_pos.get(a, -99)) <= 2:
-                        return 1
-            return 0
+        has_main_work = any(reaches_matmul[o.res] for o in remaining)
+        oldest_vpu = vpu_credit_q[0] if vpu_credit_q else None
 
         def sched_key(op: OpNode):
+            dr = dep_ready_t(op, xcmd_lead=True)
+            stall = max(0, dr - fu_free[op.fu])
+            # Defer non-matmul sink chain (e.g., %kv_q -> %kv_wb) to avoid xDMA HoL-blocking & credit shift
+            if not reaches_matmul[op.res]:
+                return (6 if has_main_work else 2, 0, 0, dr, op.idx)
+            # Launch first xdma_load at Ring Index 0 (starts slowest AXI4+decomp path on cycle 1)
+            if op.op_kind == "apex.xdma_load" and not sched:
+                return (-1, 0, 0, xdma_cons_idx[op.res], op.idx)
             # 0: VPU/RVV ops that unblock a waiting matmul (run immediately in parallel)
             if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc") and unblocks_matmul(op):
-                return (0, 0, 0, -crit_depth.get(op.res, 1), op.idx)
-            # 1: xdma_load ONLY while in-flight xdma loads < 1 (1-ahead prefetch, zero %q delay!)
-            if op.op_kind == "apex.xdma_load" and xdma_in_flight < 1:
-                return (1, 0, 0, xdma_consumer_idx.get(op.res, op.idx), op.idx)
-            # 2: Ready background ops (kv_quant, kv_wb, trailing epilogues) overlap with matmul
-            if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc", "apex.xdma_store"):
-                return (2, 0, 0, op.idx, op.idx)
-            # 3: Ready matmul (avoid B2B RAW & recent VPU/RVV; prioritize critical-path depth!)
+                return (0, 0, 0, dr, -crit_depth.get(op.res, 1))
+            # 1: xdma_load while in-flight xdma loads < 2 (2-ahead prefetch into disjoint weight banks)
+            if op.op_kind == "apex.xdma_load" and xdma_in_flight < 2:
+                return (1, 0, 0, stall, xdma_cons_idx[op.res])
+            # 3: Ready matmul (zero-stall GEMMs first, keep VPU credits FIFO-ordered, then critical-path depth)
             if op.op_kind == "apex.matmul":
-                is_b2b_raw = 1 if (last_gemm_res and last_gemm_res in op.operands) else 0
-                return (3, is_b2b_raw, has_recent_vpu_rvv_dep(op), -crit_depth.get(op.res, 1), op.idx)
-            # 4: Remaining xdma_load (fallback if no matmul is ready)
-            return (4, 0, 0, xdma_consumer_idx.get(op.res, op.idx), op.idx)
+                consumes_newer_vpu = any((a in vpu_credit_q and a != oldest_vpu) for a in op.operands)
+                return (3, 1 if stall > 0 else 0, 1 if consumes_newer_vpu else 0, stall, -crit_depth.get(op.res, 1))
+            # 4: Remaining xdma_load
+            return (4, 0, 0, stall, xdma_cons_idx.get(op.res, op.idx))
 
         pick = min(ready, key=sched_key)
-        sched_pos[pick.res] = len(sched)
+        dr = dep_ready_t(pick, xcmd_lead=False)
+        st = max(fu_free[pick.fu], dr)
+        if pick.op_kind == "apex.matmul":
+            comp = pick.attrs.get("k_slices", 4) * 8 + (8 if not gemm_started else 0)
+            gemm_started = True
+            fu_free[FU_GEMM] = st + comp
+            est_comp_done[pick.res] = st + comp
+            est_done[pick.res] = st + comp + (4 if pick.byp_c else 12)
+            for a in pick.operands:
+                if a in vpu_credit_q:
+                    vpu_credit_q.remove(a)
+        elif pick.op_kind in ("apex.xdma_load", "apex.xdma_store"):
+            dur = pick.attrs.get("beats", 16) + 18
+            fu_free[FU_XDMA] = st + dur
+            est_comp_done[pick.res] = st + dur
+            est_done[pick.res] = st + dur
+        elif pick.op_kind == "apex.vpu_epilogue":
+            dur = pick.attrs.get("beats", 8) + 10
+            fu_free[FU_VPU] = st + dur
+            est_comp_done[pick.res] = st + dur
+            est_done[pick.res] = st + dur
+            if unblocks_matmul(pick):
+                vpu_credit_q.append(pick.res)
+        elif pick.op_kind == "apex.rvv_cc":
+            dur = pick.attrs.get("beats", 16) + 32
+            fu_free[FU_RVV] = st + dur
+            est_comp_done[pick.res] = st + dur
+            est_done[pick.res] = st + dur
+
         sched.append(pick)
         done_res.add(pick.res)
         remaining.remove(pick)
         if pick.op_kind == "apex.xdma_load":
             xdma_in_flight += 1
         elif pick.op_kind == "apex.matmul":
-            last_gemm_res = pick.res
             for arg in pick.operands:
                 p = prod.get(arg)
                 if p and p.op_kind == "apex.xdma_load" and xdma_in_flight > 0:
                     xdma_in_flight -= 1
+
+    # Pass 1 (Post-Schedule): Phase-Aware XOR-Swizzled Superbank Coloring
+    pass1_post_sched_sb_color(sched)
 
     # Pass 3: Named Barrier Graph Coloring on FINAL scheduled order
     # (Omit barrier on HW valid/ready bypass edges and never over-consume credits!)
@@ -277,7 +516,8 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
 
 def compile_decode_batched_w2(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
     """Improvement #4: Decode Continuous Batching (M=4 -> saturates DPE IN_ROW=4) + W2 High-Compression."""
-    ops = compile_optimized(ops_orig, target)
+    import copy
+    ops = copy.deepcopy(ops_orig)
     for op in ops:
         if op.op_kind == "apex.matmul":
             op.attrs["m"] = 4
@@ -290,7 +530,7 @@ def compile_decode_batched_w2(ops_orig: List[OpNode], target: dict) -> List[OpNo
             op.attrs["beats"] = max(2, op.attrs.get("beats", 8) // 2)
         elif op.op_kind == "apex.rvv_cc":
             op.attrs["beats"] = max(2, op.attrs.get("beats", 16) // 4)
-    return ops
+    return compile_optimized(ops, target)
 
 def emit_c_header(naive_ops: List[OpNode], opt_ops: List[OpNode], dec_ops: List[OpNode], out_path: pathlib.Path):
     def fmt_ring(name: str, ops: List[OpNode]) -> str:

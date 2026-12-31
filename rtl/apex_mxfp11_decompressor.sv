@@ -111,19 +111,19 @@ module apex_mxfp11_decompressor
         .blk_out_elems ( blk_out_elems_w                    )
       );
 
-      elastic_fifo #(
-        .WIDTH  ( 520         ),
-        .ADDR_W ( FIFO_ADDR_W )
-      ) u_out_elastic_fifo (
-        .clk       ( clk_i                             ),
-        .rst_n     ( rst_ni                            ),
-        .flush     ( flush_i                           ),
-        .in_valid  ( blk_out_valid_w                   ),
-        .in_ready  ( cl_ofifo_in_ready_w[gc]           ),
-        .in_data   ( {blk_out_meta_w, blk_out_elems_w} ),
-        .out_valid ( cl_ofifo_out_valid_w[gc]          ),
-        .out_ready ( dec_en_i ? (all_cl_out_valid && out_ready_i) : 1'b1 ),
-        .out_data  ( ofifo_out_data_w                  )
+      apex_fifo_rf_1r1w #(
+        .DATA_W ( 520              ),
+        .DEPTH  ( 1 << FIFO_ADDR_W )
+      ) u_out_fifo (
+        .clk_i      ( clk_i                             ),
+        .rst_ni     ( rst_ni                            ),
+        .flush_i    ( flush_i                           ),
+        .wr_valid_i ( blk_out_valid_w                   ),
+        .wr_ready_o ( cl_ofifo_in_ready_w[gc]           ),
+        .wr_data_i  ( {blk_out_meta_w, blk_out_elems_w} ),
+        .rd_valid_o ( cl_ofifo_out_valid_w[gc]          ),
+        .rd_ready_i ( dec_en_i ? (all_cl_out_valid && out_ready_i) : 1'b1 ),
+        .rd_data_o  ( ofifo_out_data_w                  )
       );
 
       assign cl_dec_meta_w[gc]  = ofifo_out_data_w[519:512];

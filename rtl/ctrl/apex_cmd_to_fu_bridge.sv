@@ -118,7 +118,7 @@ module apex_cmd_to_fu_bridge (
       3'd2: begin gemm_ctrl_addr_o = 8'h08; gemm_ctrl_wdata_o = gemm_c_q; end
       3'd3: begin gemm_ctrl_addr_o = 8'h0C; gemm_ctrl_wdata_o = {4'd0, gemm_cmd_q[191:180], 4'd0, gemm_cmd_q[179:168]}; end
       3'd4: begin gemm_ctrl_addr_o = 8'h10; gemm_ctrl_wdata_o = {dim_k_val, 6'd0, 2'd1, 2'd0, prec_val}; end
-      3'd5: begin gemm_ctrl_addr_o = 8'h4C; gemm_ctrl_wdata_o = {26'd0, (gemm_cmd_q[25:24] == 2'd2), 4'd0, (gemm_cmd_q[23:22] == 2'd1)}; end
+      3'd5: begin gemm_ctrl_addr_o = 8'h60; gemm_ctrl_wdata_o = {25'd0, (gemm_cmd_q[25:24] == 2'd2), 5'd0, (gemm_cmd_q[23:22] == 2'd1)}; end
       default: begin gemm_ctrl_addr_o = 8'h20; gemm_ctrl_wdata_o = 32'h0000_0001; end
     endcase
   end

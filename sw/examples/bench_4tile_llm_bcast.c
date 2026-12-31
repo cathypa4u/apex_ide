@@ -55,9 +55,9 @@ int main(void) {
     // 8 shared weight tensors x 32 beats = 256 beats/tile (1024 beats total in Unicast, 256 in Broadcast!)
     uint32_t n = 0;
     for (int i = 0; i < 8; ++i) {
-        emit_xdma_byp(&n, 0x81000000U + (uint32_t)(i * 0x2000U), 0x4100U + (uint32_t)((i & 1) * 0x880U), 32U, 0U);
+        emit_xdma_byp(&n, 0x81000000U + (uint32_t)(i * 0x2000U), 0x4100U + (uint32_t)((i & 1) * 0x880U), 32U, 1U);
         emit_gemm(&n, 0x1000U + (uint32_t)((i & 3) * 0x480U), 0x4100U + (uint32_t)((i & 1) * 0x880U),
-                  0x2000U + (uint32_t)((i & 3) * 0x480U), 4U, 0U, APEX_EVT_XDMA);
+                  0x2000U + (uint32_t)((i & 3) * 0x480U), 4U, 1U, 0U);
     }
 
     MBOX_WR(0x50U, 1U);

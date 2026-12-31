@@ -22,7 +22,8 @@ sources:
   - rtl/gemm/apex_gemm_pkg.sv
   - rtl/decompressor/generated_ip_pkg.sv
 
-  # 2. Shared L1 TCDM Superbank Xbar & SoA Scale SRAM
+  # 2. Common Low-Power Primitives, Shared L1 TCDM Superbank Xbar & SoA Scale SRAM
+  - rtl/common/apex_fifo_rf_1r1w.sv
   - rtl/apex_tcdm_superbank_xbar.sv
   - rtl/apex_scale_sram.sv
 

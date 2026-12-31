@@ -122,5 +122,45 @@ def main():
         tf, uf = eval_llm(s, d, h, ffn, True)
         print(f"        {lbl:<30}: {tb:>9d} -> {tf:>9d} cyc ({(tb/tf-1)*100:+5.1f}%, GEMM util {ub:4.1f}%->{uf:4.1f}%)")
 
+    # 1B-2B Full-Layer GVSoC Performance Summary (true Block-DPE peak throughput)
+    import math
+    print(f"[GVSOC] 1B-2B Full-Layer Performance (1-Tile {macs_c*2*freq_mhz/1e6:.2f} TOPS @ {freq_mhz} MHz, xDMA={ext_bw_bytes_c}B/c):")
+    print(f"        {'Model':<15} | {'Prefill(S=512) 1L':>17} | {'GEMM%':>6} | {'Eff TOPS':>8} | {'Decode(Ctx=2K) 1L':>17} | {'Tok/s (1T / 4T)':>19}")
+    print("        " + "-" * 96)
+    for name, layers, d, hq, hkv, ffn, sp, sc, bsz in [
+        ("TinyLlama-1.1B", 22, 2048, 32, 4, 5632, 512, 2048, 1),
+        ("Llama-3.2-1B",   16, 2048, 32, 8, 8192, 512, 2048, 1),
+        ("Qwen2.5-1.5B",   28, 1536, 12, 2, 8960, 512, 2048, 1),
+        ("Gemma-2-2B",     26, 2304,  8, 4, 9216, 512, 2048, 1),
+    ]:
+        hd = d // hq
+        d_kv = hkv * hd
+        gc = lambda m, n, k: max(1, math.ceil((m * n * k) / macs_c))
+        xc = lambda nb: max(1, math.ceil(nb / ext_bw_bytes_c))
+        w_qkv = 2 * (d * d + 2 * d * d_kv) / 4.71
+        w_o   = 2 * (d * d) / 4.71
+        w_ffn = 2 * (3 * d * ffn) / 4.71
+        c_rms = max(1, (3 * sp * d) // (4 * lanes))
+        c_sm  = max(1, (3 * sp * sp) // (2 * lanes))
+        c_swi = max(1, (sp * ffn) // (2 * lanes))
+        t1 = max(c_rms, xc(w_qkv))
+        t2 = gc(sp, d, d) + 2 * gc(sp, d_kv, d)
+        c_qk, c_sv = gc(sp, sp, hd), gc(sp, hd, sp)
+        t3 = c_qk + (hq - 1) * max(c_sm, c_qk + c_sv) + c_sm + c_sv + max(gc(sp, d, d), xc(w_o) // 2)
+        c_up, c_dn = gc(sp, ffn, d), gc(sp, d, ffn)
+        t4 = max(c_up + max(c_up, c_swi) + c_dn, xc(w_ffn))
+        tot_p = t1 + t2 + t3 + t4
+        gemm_p = t2 + hq * (c_qk + c_sv) + gc(sp, d, d) + 2 * c_up + c_dn
+        ops_p = 2 * (sp * d * d + 2 * sp * d * d_kv + hq * (2 * sp * sp * hd) + sp * d * d + 3 * sp * d * ffn)
+        tops_p = (ops_p / tot_p) * freq_mhz / 1e6
+        w_tot = 2 * (2 * d * d + 2 * d * d_kv + 3 * d * ffn) / 4.71
+        kv_b  = 2 * (2 * sc * d_kv) / 4.92
+        c_dma = xc(w_tot + kv_b)
+        c_gm  = gc(bsz, d, d) + 2 * gc(bsz, d_kv, d) + hq * (gc(bsz, sc, hd) + gc(bsz, hd, sc)) + gc(bsz, d, d) + 3 * gc(bsz, ffn, d)
+        tot_d = max(c_dma, c_gm) + 64
+        tps1 = (freq_mhz * 1e6) / (tot_d * layers)
+        tps4 = tps1 * 3.6
+        print(f"        {name:<15} | {tot_p:>11,d} cyc   | {100.0*gemm_p/tot_p:5.1f}% | {tops_p:6.2f} T | {tot_d:>11,d} cyc   | {tps1:7.1f} / {tps4:7.1f}")
+
 if __name__ == "__main__":
     main()

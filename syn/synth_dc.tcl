@@ -6,6 +6,7 @@ set rtl_files [list \
   rtl/ctrl/apex_cmd_pkg.sv \
   rtl/gemm/apex_gemm_pkg.sv \
   rtl/decompressor/generated_ip_pkg.sv \
+  rtl/common/apex_fifo_rf_1r1w.sv \
   rtl/apex_tcdm_superbank_xbar.sv \
   rtl/apex_scale_sram.sv \
   rtl/gemm/apex_snax_shadow_csr.sv \

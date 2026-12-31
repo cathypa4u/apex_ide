@@ -134,44 +134,23 @@ module apex_hybrid_tile_top
   logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_rd_data;
   logic                            byp2_active, byp2_ready;
 
-  // 64-deep Bypass #1 elastic prefetch FIFO (2-tile decoupling: xDMA prefetch || GEMM compute)
+  // 64-deep Bypass #1 elastic prefetch FIFO (1R1W RF/SRAM FWFT, read-enable gated)
   localparam int unsigned BYP1_FIFO_DEPTH = 64;
-  localparam int unsigned BYP1_PTR_W      = $clog2(BYP1_FIFO_DEPTH);
-  logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_mem_q [0:BYP1_FIFO_DEPTH-1];
-  logic [BYP1_PTR_W-1:0]           byp1_wr_ptr_q, byp1_rd_ptr_q;
-  logic [BYP1_PTR_W:0]             byp1_cnt_q;
-  wire byp1_full  = (byp1_cnt_q == BYP1_FIFO_DEPTH[BYP1_PTR_W:0]);
-  wire byp1_empty = (byp1_cnt_q == '0);
-  assign byp1_wr_ready = !byp1_full;
-  assign byp1_rd_valid = !byp1_empty;
-  assign byp1_rd_data  = byp1_mem_q[byp1_rd_ptr_q];
-  wire byp1_push = byp1_wr_valid && byp1_wr_ready;
-  wire byp1_pop  = byp1_rd_valid && byp1_rd_ready;
   wire byp1_soft_rst = ctrl_req_i && ctrl_we_i && sel_gemm && (ctrl_addr_i[7:0] == 8'h20) && ctrl_wdata_i[1];
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      byp1_wr_ptr_q <= '0;
-      byp1_rd_ptr_q <= '0;
-      byp1_cnt_q    <= '0;
-    end else if (byp1_soft_rst) begin
-      byp1_wr_ptr_q <= '0;
-      byp1_rd_ptr_q <= '0;
-      byp1_cnt_q    <= '0;
-    end else begin
-      if (byp1_push) begin
-        byp1_mem_q[byp1_wr_ptr_q] <= byp1_wr_data;
-        byp1_wr_ptr_q             <= byp1_wr_ptr_q + BYP1_PTR_W'(1);
-      end
-      if (byp1_pop) begin
-        byp1_rd_ptr_q <= byp1_rd_ptr_q + BYP1_PTR_W'(1);
-      end
-      unique case ({byp1_push, byp1_pop})
-        2'b10:   byp1_cnt_q <= byp1_cnt_q + (BYP1_PTR_W+1)'(1);
-        2'b01:   byp1_cnt_q <= byp1_cnt_q - (BYP1_PTR_W+1)'(1);
-        default: byp1_cnt_q <= byp1_cnt_q;
-      endcase
-    end
-  end
+  apex_fifo_rf_1r1w #(
+    .DATA_W ( APEX_GEMM_HCI_B_BITS ),
+    .DEPTH  ( BYP1_FIFO_DEPTH      )
+  ) u_byp1_fifo (
+    .clk_i      ( clk_i         ),
+    .rst_ni     ( rst_ni        ),
+    .flush_i    ( byp1_soft_rst ),
+    .wr_valid_i ( byp1_wr_valid ),
+    .wr_ready_o ( byp1_wr_ready ),
+    .wr_data_i  ( byp1_wr_data  ),
+    .rd_valid_o ( byp1_rd_valid ),
+    .rd_ready_i ( byp1_rd_ready ),
+    .rd_data_o  ( byp1_rd_data  )
+  );
 
   assign gemm_c_gnt = byp2_active ? byp2_ready : tcdm_gemm_c_gnt;
 

@@ -60,12 +60,16 @@ def mxfp_quant_dequant(x: np.ndarray, fmt: str, blk: int = 32):
         flat = np.pad(flat, (0, pad))
     blocks = flat.reshape(-1, blk)
     amax = np.maximum(np.max(np.abs(blocks), axis=1), 1e-12)
-    exp_u = np.floor(np.log2(amax / max_lut)).astype(np.int32)
+    exp_u = np.ceil(np.log2(amax / max_lut)).astype(np.int32)
     e8m0 = np.clip(exp_u + 127, 0, 254).astype(np.uint8)
     scale = np.ldexp(1.0, e8m0.astype(np.int32) - 127).astype(np.float32)[:, None]
     norm = np.clip(blocks / scale, -max_lut, max_lut)
-    # Fast nearest LUT index
-    idx = np.argmin(np.abs(norm[:, :, None] - lut[None, None, :]), axis=2).astype(np.uint8)
+    # Fast exact nearest LUT index using sorted searchsorted (maps back to original lut order)
+    order = np.argsort(lut, kind="stable")
+    lut_sorted = lut[order]
+    mids = 0.5 * (lut_sorted[:-1] + lut_sorted[1:])
+    s_idx = np.searchsorted(mids, norm)
+    idx = order[s_idx].astype(np.uint8)
     recon = (lut[idx] * scale).reshape(-1)[:x.size].reshape(orig_shape)
     # Effective bytes: bits/elem + 8b E8M0 per 32 elems
     eff_bytes = (x.size * bits) / 8.0 + blocks.shape[0] * 1.0

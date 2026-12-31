@@ -6,36 +6,36 @@
       "w_ratio": 4.71,
       "kv_ratio": 3.76,
       "meta_pct": 5.88,
-      "sqnr_db": 27.57,
-      "cos_sim": 0.999126,
-      "max_abs_err": 0.17651
+      "sqnr_db": 32.25,
+      "cos_sim": 0.999702,
+      "max_abs_err": 0.12946
     },
     {
       "profile": "W=MXFP4(B32) + KV Strict(ZP6_B64 / MXFP8_B32)",
       "w_ratio": 4.71,
       "kv_ratio": 2.21,
       "meta_pct": 5.45,
-      "sqnr_db": 27.14,
-      "cos_sim": 0.999037,
-      "max_abs_err": 0.25982
+      "sqnr_db": 33.08,
+      "cos_sim": 0.999754,
+      "max_abs_err": 0.10131
     },
     {
       "profile": "W=ZP_INT4(B64)+ KV Tier2(8/6/4b + Ventaglio)",
       "w_ratio": 4.71,
       "kv_ratio": 4.92,
       "meta_pct": 6.04,
-      "sqnr_db": 33.66,
-      "cos_sim": 0.999785,
-      "max_abs_err": 0.15258
+      "sqnr_db": 35.04,
+      "cos_sim": 0.999843,
+      "max_abs_err": 0.0742
     },
     {
       "profile": "W=MXFP6->8(B32)+ KV Strict(ZP6_B64 / MXFP8_B32)",
       "w_ratio": 3.2,
       "kv_ratio": 2.21,
       "meta_pct": 3.93,
-      "sqnr_db": 27.53,
-      "cos_sim": 0.999117,
-      "max_abs_err": 0.26196
+      "sqnr_db": 44.81,
+      "cos_sim": 0.999984,
+      "max_abs_err": 0.03731
     }
   ]
 }

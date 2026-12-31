@@ -254,7 +254,8 @@ module apex_snax_shadow_csr
             shadow_q.loop_batch     <= reg_wdata_i[7:0];
           end
           8'h4C: shadow_q.c_bias <= reg_wdata_i;
-          8'h50: begin
+          8'h50,
+          8'h60: begin
             shadow_q.direct_xdma_b_en  <= reg_wdata_i[0];
             shadow_q.reuse_b_en        <= reg_wdata_i[1];
             shadow_q.reuse_a_en        <= reg_wdata_i[2];
@@ -281,7 +282,8 @@ module apex_snax_shadow_csr
           8'h44: rdata_q <= {shadow_q.batch_stride_a, shadow_q.batch_stride_b};
           8'h48: rdata_q <= {shadow_q.batch_stride_c, 8'd0, shadow_q.loop_batch};
           8'h4C: rdata_q <= shadow_q.c_bias;
-          8'h50: rdata_q <= {25'd0, shadow_q.direct_spatz_c_en, shadow_q.temporal_fold_en,
+          8'h50,
+          8'h60: rdata_q <= {25'd0, shadow_q.direct_spatz_c_en, shadow_q.temporal_fold_en,
                              shadow_q.reuse_factor, shadow_q.reuse_a_en, shadow_q.reuse_b_en,
                              shadow_q.direct_xdma_b_en};
           default: rdata_q <= 32'd0;

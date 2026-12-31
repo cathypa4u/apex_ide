@@ -23,7 +23,11 @@ def get_apex_tile_gvsoc_target(cfg):
         "accelerators": {
             "apex_gemm": {
                 "mmio_base": hex(cfg["gemm"]["mmio_base"]),
-                "mac_per_cycle": cfg["gemm"]["mesh_row"] * cfg["gemm"]["mesh_col"] * cfg["gemm"]["base_k"],
+                "mac_per_cycle": (
+                    cfg["gemm"]["dpe_blocks"] * cfg["gemm"]["dpe_in_row"] * cfg["gemm"]["dpe_dp_len"] * cfg["gemm"]["dpe_out_col"]
+                    if "dpe_blocks" in cfg["gemm"]
+                    else cfg["gemm"]["mesh_row"] * cfg["gemm"]["mesh_col"] * cfg["gemm"]["base_k"]
+                ),
                 "shadow_csr": True,
                 "input_bits_per_cycle": cfg["gemm"]["hci_a_bits"] + cfg["gemm"]["hci_b_bits"],
             },

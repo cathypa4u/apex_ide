@@ -272,17 +272,20 @@ module apex_xdma_reshuffler_shell
     .perf_4kb_splits_o    ( perf_4kb_splits                        )
   );
 
-  // Writeback Elastic FIFO (8-deep, absorbs L1 TCDM read latency into AXI4 W)
-  elastic_fifo #(.WIDTH(TCDM_W), .ADDR_W(3)) u_wb_fifo (
-    .clk       ( clk_i                          ),
-    .rst_n     ( rst_ni                         ),
-    .flush     ( soft_rst_flush_q               ),
-    .in_valid  ( is_axi_wb && tcdm_rx_rvalid_i  ),
-    .in_ready  ( wb_fifo_in_ready               ),
-    .in_data   ( tcdm_rx_rdata_i                ),
-    .out_valid ( wb_fifo_out_valid              ),
-    .out_ready ( wb_fifo_out_ready              ),
-    .out_data  ( wb_fifo_out_data               )
+  // Writeback FIFO (8-deep 1R1W RF/SRAM FWFT, read-enable gated)
+  apex_fifo_rf_1r1w #(
+    .DATA_W ( TCDM_W ),
+    .DEPTH  ( 8      )
+  ) u_wb_fifo (
+    .clk_i      ( clk_i                         ),
+    .rst_ni     ( rst_ni                        ),
+    .flush_i    ( soft_rst_flush_q              ),
+    .wr_valid_i ( is_axi_wb && tcdm_rx_rvalid_i ),
+    .wr_ready_o ( wb_fifo_in_ready              ),
+    .wr_data_i  ( tcdm_rx_rdata_i               ),
+    .rd_valid_o ( wb_fifo_out_valid             ),
+    .rd_ready_i ( wb_fifo_out_ready             ),
+    .rd_data_o  ( wb_fifo_out_data              )
   );
 
   // Path-B Metadata Delta FIFO (16-deep)
@@ -522,6 +525,7 @@ module apex_xdma_reshuffler_shell
               shadow_q.split_scale_en <= reg_wdata_i[10];
               shadow_q.axi_mode_en    <= reg_wdata_i[11];
               shadow_q.axi_dir        <= reg_wdata_i[12];
+              shadow_q.byp_gemm_en    <= reg_wdata_i[13];
             end
             8'h20: ; // handled by do_push / do_soft_rst
             8'h30: begin

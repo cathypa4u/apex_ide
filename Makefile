@@ -18,6 +18,7 @@ TILE_RTL := \
 	rtl/gemm/apex_blk_dpe_unit.sv \
 	rtl/gemm/apex_gemm_dpe_array.sv \
 	rtl/gemm/apex_gemm_dpe_tile_wrapper.sv \
+	rtl/common/apex_fifo_rf_1r1w.sv \
 	rtl/decompressor/elastic_fifo.sv \
 	rtl/decompressor/blk_meta_delta_dec.sv \
 	rtl/decompressor/switchable_weight_canon_core.sv \
@@ -200,7 +201,7 @@ sim-floo-bcast: ensure-upstream
 		-Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
 		-f build/spatz_vpu_rtl.flist \
 		--top-module apex_floo_noc_2x2_wide --Mdir obj_dir_floo_bcast \
-		rtl/mesh/apex_floo_noc_2x2_wide.sv bench/mesh/tb_floo_noc_broadcast.cpp
+		rtl/common/apex_fifo_rf_1r1w.sv rtl/mesh/apex_floo_noc_2x2_wide.sv bench/mesh/tb_floo_noc_broadcast.cpp
 	./obj_dir_floo_bcast/Vapex_floo_noc_2x2_wide
 
 sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
@@ -224,7 +225,7 @@ sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 sim-cmd-v38:
 	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 		--top-module apex_cmd_fetcher --Mdir obj_dir_cmd_v38 \
-		rtl/ctrl/apex_cmd_pkg.sv rtl/ctrl/apex_cmd_sequencer.sv rtl/ctrl/apex_cmd_fetcher.sv \
+		rtl/common/apex_fifo_rf_1r1w.sv rtl/ctrl/apex_cmd_pkg.sv rtl/ctrl/apex_cmd_sequencer.sv rtl/ctrl/apex_cmd_fetcher.sv \
 		bench/ctrl/tb_cmd_fetcher_sequencer.cpp
 	./obj_dir_cmd_v38/Vapex_cmd_fetcher
 
@@ -263,7 +264,7 @@ sim-xdma-axi4: gen-cfg
 	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-LATCH -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT \
 		--top-module apex_xdma_reshuffler_shell --Mdir obj_dir_xdma_axi4 \
 		rtl/generated/apex_hybrid_cfg_pkg.sv rtl/decompressor/generated_ip_pkg.sv \
-		rtl/decompressor/elastic_fifo.sv rtl/decompressor/blk_meta_delta_dec.sv \
+		rtl/common/apex_fifo_rf_1r1w.sv rtl/decompressor/elastic_fifo.sv rtl/decompressor/blk_meta_delta_dec.sv \
 		rtl/decompressor/switchable_weight_canon_core.sv rtl/decompressor/decoder_cluster_top.sv \
 		rtl/decompressor/axi_dma_rr_fetcher.sv rtl/decompressor/axi_decoder_cluster_top.sv \
 		rtl/decompressor/scalable_axi_decoder_array_top.sv rtl/apex_mxfp11_decompressor.sv \
@@ -291,7 +292,7 @@ test-cmd-gvsoc:
 # 7. Yosys Gate-Level Synthesis Targets
 synth-cmd-v38:
 	@mkdir -p syn/work
-	yosys -q -p "read_verilog -sv rtl/ctrl/apex_cmd_pkg.sv rtl/ctrl/apex_cmd_sequencer.sv rtl/ctrl/apex_cmd_fetcher.sv; hierarchy -check -top apex_cmd_fetcher; proc; opt; tee -o syn/work/stat_cmd_v38.txt stat"
+	yosys -q -p "read_verilog -sv rtl/common/apex_fifo_rf_1r1w.sv rtl/ctrl/apex_cmd_pkg.sv rtl/ctrl/apex_cmd_sequencer.sv rtl/ctrl/apex_cmd_fetcher.sv; hierarchy -check -top apex_cmd_fetcher; proc; opt; tee -o syn/work/stat_cmd_v38.txt stat"
 	cat syn/work/stat_cmd_v38.txt
 
 synth-rvv-cc-v39:

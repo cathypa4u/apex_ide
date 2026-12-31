@@ -32,6 +32,7 @@ module decoder_cluster_top #(
 );
     localparam CHUNKS_PER_BLK = 32 / CLUSTER_WAYS;
     localparam CHUNK_BITS     = CLUSTER_WAYS * 16;
+    localparam ELEM_CNT_W     = (CLUSTER_WAYS == 32) ? 8 : ((CLUSTER_WAYS == 16) ? 9 : 10);
 
     wire [15:0] elems_per_way = num_blocks * CHUNKS_PER_BLK;
     reg [3:0] fmt_r;
@@ -44,6 +45,19 @@ module decoder_cluster_top #(
         end else if (tile_start) begin
             fmt_r <= fmt_sel; bypass_r <= bypass_mode; base_val_r <= base_val;
         end
+    end
+
+    // Shared bypass_len decoder (1x per cluster instead of 32x per way)
+    reg [4:0] bypass_len_shared;
+    always @(*) begin
+        case (fmt_r)
+            4'd0, 4'd6:       bypass_len_shared = 5'd4;
+            4'd1, 4'd2:       bypass_len_shared = 5'd6;
+            4'd3, 4'd4, 4'd5: bypass_len_shared = 5'd8;
+            4'd7:             bypass_len_shared = 5'd8;
+            4'd8:             bypass_len_shared = 5'd10;
+            default:          bypass_len_shared = 5'd16;
+        endcase
     end
 
     reg [109:0] cfg_limits_flat;
@@ -82,13 +96,17 @@ module decoder_cluster_top #(
             wire        core_out_valid, core_out_ready;
             wire [15:0] core_out_elem;
 
-            switchable_weight_canon_core #(.PIPE_STAGE_RECON(PIPE_STAGE_RECON)) u_core (
+            switchable_weight_canon_core #(
+                .PIPE_STAGE_RECON ( PIPE_STAGE_RECON ),
+                .ELEM_CNT_W       ( ELEM_CNT_W       )
+            ) u_core (
                 .clk(clk), .rst_n(rst_n),
                 .cfg_limits_flat(cfg_limits_flat), .cfg_fcodes_flat(cfg_fcodes_flat),
                 .cfg_fsyms_flat(cfg_fsyms_flat), .cfg_symlut_flat(cfg_symlut_flat),
                 .cfg_expmap_flat(cfg_expmap_flat),
-                .tile_start(tile_start), .fmt_sel(fmt_sel), .bypass_mode(bypass_mode),
-                .total_elems(elems_per_way),
+                .tile_start(tile_start), .fmt_sel(fmt_r), .bypass_mode(bypass_r),
+                .bypass_len_i(bypass_len_shared),
+                .total_elems(elems_per_way[ELEM_CNT_W-1:0]),
                 .decode_en(decode_en), .ready_to_dec(lane_can_dec[g]),
                 .in_valid(elem_in_valid[g]), .in_ready(elem_in_ready[g]),
                 .in_word(elem_in_words[g*32 +: 32]),
@@ -105,28 +123,49 @@ module decoder_cluster_top #(
         end
     endgenerate
 
-    reg [511:0] data_shift_reg, blk_data_latched;
-    reg [4:0]   chunk_cnt;
+    reg [511:0] blk_data_latched; // intentionally unreset (gated by blk_data_ready)
     reg         blk_data_ready;
     wire        meta_valid;
     wire [7:0]  meta_out;
+    wire        chunk_last_fire;
+    wire [511:0] next_shift;
 
-    assign meta_in_ready = decode_en && all_ways_valid && (chunk_cnt == (CHUNKS_PER_BLK - 1));
+    generate
+        if (CLUSTER_WAYS == 32) begin : gen_direct_32w
+            // Zero dead 512b shift register / chunk counter for 32-way full-block output
+            assign next_shift      = fifo_out_elems;
+            assign meta_in_ready   = decode_en && all_ways_valid;
+            assign chunk_last_fire = decode_en && all_ways_valid;
+        end else begin : gen_shift_nw
+            reg [511:0] data_shift_reg;
+            reg [4:0]   chunk_cnt;
+            assign next_shift      = {data_shift_reg[511 - CHUNK_BITS : 0], fifo_out_elems};
+            assign meta_in_ready   = decode_en && all_ways_valid && (chunk_cnt == (CHUNKS_PER_BLK - 1));
+            assign chunk_last_fire = decode_en && all_ways_valid && (chunk_cnt == (CHUNKS_PER_BLK - 1));
+            always @(posedge clk or negedge rst_n) begin
+                if (!rst_n) begin
+                    chunk_cnt <= 5'd0;
+                end else if (tile_start) begin
+                    chunk_cnt <= 5'd0;
+                end else if (decode_en && all_ways_valid) begin
+                    if (chunk_cnt == (CHUNKS_PER_BLK - 1)) chunk_cnt <= 5'd0;
+                    else                                   chunk_cnt <= chunk_cnt + 5'd1;
+                end
+            end
+            always @(posedge clk) begin
+                if (tile_start)
+                    data_shift_reg <= 512'd0;
+                else if (decode_en && all_ways_valid)
+                    data_shift_reg <= next_shift;
+            end
+        end
+    endgenerate
 
     blk_meta_delta_dec u_path_b (
         .clk(clk), .rst_n(rst_n), .bypass_mode(bypass_r), .base_val(base_val_r),
         .delta_valid(meta_in_valid && meta_in_ready), .delta_in(meta_in_byte),
         .meta_valid(meta_valid), .meta_out(meta_out)
     );
-
-    wire [511:0] next_shift;
-    generate
-        if (CLUSTER_WAYS == 32) begin : gen_direct_32w
-            assign next_shift = fifo_out_elems;
-        end else begin : gen_shift_nw
-            assign next_shift = {data_shift_reg[511 - CHUNK_BITS : 0], fifo_out_elems};
-        end
-    endgenerate
 
     wire [511:0] blk_data_post_zp;
     generate
@@ -139,31 +178,33 @@ module decoder_cluster_top #(
         end
     endgenerate
 
+    // Control registers (async reset)
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            data_shift_reg <= 512'd0; chunk_cnt <= 5'd0; blk_data_ready <= 1'b0;
-            blk_data_latched <= 512'd0; blk_out_valid <= 1'b0;
-            blk_out_fmt <= 4'd0; blk_out_meta <= 8'd0; blk_out_elems <= 512'd0;
+            blk_data_ready <= 1'b0;
+            blk_out_valid  <= 1'b0;
+            blk_out_fmt    <= 4'd0;
+            blk_out_meta   <= 8'd0;
         end else if (tile_start) begin
-            data_shift_reg <= 512'd0; chunk_cnt <= 5'd0;
-            blk_data_ready <= 1'b0; blk_out_valid <= 1'b0;
+            blk_data_ready <= 1'b0;
+            blk_out_valid  <= 1'b0;
         end else begin
-            if (decode_en && all_ways_valid) begin
-                data_shift_reg <= next_shift;
-                if (chunk_cnt == (CHUNKS_PER_BLK - 1)) begin
-                    chunk_cnt <= 5'd0; blk_data_latched <= next_shift; blk_data_ready <= 1'b1;
-                end else begin
-                    chunk_cnt <= chunk_cnt + 5'd1; blk_data_ready <= 1'b0;
-                end
-            end else begin
-                blk_data_ready <= 1'b0;
-            end
+            blk_data_ready <= chunk_last_fire;
             if (meta_valid && blk_data_ready) begin
-                blk_out_valid <= 1'b1; blk_out_fmt <= fmt_r;
-                blk_out_meta <= meta_out; blk_out_elems <= blk_data_post_zp;
+                blk_out_valid <= 1'b1;
+                blk_out_fmt   <= fmt_r;
+                blk_out_meta  <= meta_out;
             end else begin
                 blk_out_valid <= 1'b0;
             end
         end
+    end
+
+    // Wide 512b output datapath registers (intentionally unreset — saves 1,024 DFFR pins)
+    always @(posedge clk) begin
+        if (chunk_last_fire)
+            blk_data_latched <= next_shift;
+        if (meta_valid && blk_data_ready)
+            blk_out_elems <= blk_data_post_zp;
     end
 endmodule

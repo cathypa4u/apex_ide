@@ -196,11 +196,11 @@ static uint32_t build_prefill_ring_v38(void) {
     // Stage 1+2: RMSNorm || W_Q prefetch -> Q, K, V
     emit_cmd_vpu (g_ring_prefill, &n, ADDR_X_IN, ADDR_NORM_X, 16U, 1U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x81000000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_Q, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_Q, 64U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x81002000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_K, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_K, 64U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x81004000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_V, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_V, 64U, 128U, 4U, 0U, 0U, 0U);
     // Stage 3: RoPE + KV-Quant
     emit_cmd_rvv_cc(g_ring_prefill, &n, ADDR_Q, 16U, 0U);
     emit_cmd_vpu  (g_ring_prefill, &n, ADDR_K, ADDR_KV_QUANT, 8U, 0U, APEX_EVT_GEMM);
@@ -214,23 +214,23 @@ static uint32_t build_prefill_ring_v38(void) {
     emit_cmd_xdma(g_ring_prefill, &n, 0x81006000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
     emit_cmd_gemm(g_ring_prefill, &n, ADDR_SOFTMAX_P + 0x200U, ADDR_V, ADDR_ATTN_O + 0x200U, 32U, 128U, 2U, 0U, 0U, APEX_EVT_VPU);
     // Stage 5: O-Proj + Post-Norm
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_ATTN_O, ADDR_W_SCRATCH, ADDR_O_PROJ, 64U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_ATTN_O, ADDR_W_SCRATCH, ADDR_O_PROJ, 64U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_prefill, &n, ADDR_O_PROJ, ADDR_POST_NORM, 8U, 1U, 0U);
     // Stage 6+7: FFN 2x Micro-Tiling
     emit_cmd_xdma(g_ring_prefill, &n, 0x81008000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE, 64U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x8100A000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP, 64U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP, 64U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_prefill, &n, ADDR_FFN_GATE, ADDR_FFN_SWIGLU, 8U, 2U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x8100C000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE + 0x400U, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE + 0x400U, 64U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x8100E000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP + 0x400U, 64U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP + 0x400U, 64U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_prefill, &n, ADDR_FFN_GATE + 0x400U, ADDR_FFN_SWIGLU + 0x400U, 8U, 2U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x81010000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_FFN_SWIGLU, ADDR_W_SCRATCH, ADDR_X_IN, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_FFN_SWIGLU, ADDR_W_SCRATCH, ADDR_X_IN, 64U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_prefill, &n, 0x81012000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_prefill, &n, ADDR_FFN_SWIGLU + 0x400U, ADDR_W_SCRATCH, ADDR_X_IN, 64U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_prefill, &n, ADDR_FFN_SWIGLU + 0x400U, ADDR_W_SCRATCH, ADDR_X_IN, 64U, 128U, 4U, 0U, 0U, 0U);
     return n;
 }
 
@@ -238,37 +238,37 @@ static uint32_t build_decode_ring_v38(void) {
     uint32_t n = 0;
     emit_cmd_vpu (g_ring_decode, &n, ADDR_X_IN, ADDR_NORM_X, 2U, 1U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81000000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_Q, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_Q, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81002000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_K, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_K, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81004000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_V, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_NORM_X, ADDR_W_SCRATCH, ADDR_V, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x83000000U, ADDR_W_SCRATCH, 16U, 1U, 0U);
     emit_cmd_rvv_cc(g_ring_decode, &n, ADDR_Q, 4U, 0U);
     emit_cmd_vpu (g_ring_decode, &n, ADDR_K, ADDR_KV_QUANT, 2U, 0U, APEX_EVT_GEMM);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_Q, ADDR_W_SCRATCH, ADDR_SCORE_S, 4U, 64U, 4U, 1U, 1U, APEX_EVT_RVV_CC);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_Q, ADDR_W_SCRATCH, ADDR_SCORE_S, 4U, 64U, 4U, 0U, 1U, APEX_EVT_RVV_CC);
     emit_cmd_vpu (g_ring_decode, &n, ADDR_SCORE_S, ADDR_SOFTMAX_P, 2U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x83004000U, ADDR_W_SCRATCH, 16U, 1U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_SOFTMAX_P, ADDR_W_SCRATCH, ADDR_ATTN_O, 4U, 128U, 2U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_SOFTMAX_P, ADDR_W_SCRATCH, ADDR_ATTN_O, 4U, 128U, 2U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x82000000U, ADDR_KV_QUANT, 2U, 0xFU, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81006000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_ATTN_O, ADDR_W_SCRATCH, ADDR_O_PROJ, 4U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_ATTN_O, ADDR_W_SCRATCH, ADDR_O_PROJ, 4U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_decode, &n, ADDR_O_PROJ, ADDR_POST_NORM, 2U, 1U, 0U);
     // FFN 2x Micro-Tiling
     emit_cmd_xdma(g_ring_decode, &n, 0x81008000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x8100A000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP, 4U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP, 4U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_decode, &n, ADDR_FFN_GATE, ADDR_FFN_SWIGLU, 2U, 2U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x8100C000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE + 0x400U, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_GATE + 0x400U, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x8100E000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP + 0x400U, 4U, 128U, 4U, 1U, 1U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_POST_NORM, ADDR_W_SCRATCH, ADDR_FFN_UP + 0x400U, 4U, 128U, 4U, 0U, 1U, 0U);
     emit_cmd_vpu (g_ring_decode, &n, ADDR_FFN_GATE + 0x400U, ADDR_FFN_SWIGLU + 0x400U, 2U, 2U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81010000U, ADDR_W_SCRATCH, 16U, 0U, APEX_EVT_VPU);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_FFN_SWIGLU, ADDR_W_SCRATCH, ADDR_X_IN, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_FFN_SWIGLU, ADDR_W_SCRATCH, ADDR_X_IN, 4U, 128U, 4U, 0U, 0U, 0U);
     emit_cmd_xdma(g_ring_decode, &n, 0x81012000U, ADDR_W_SCRATCH, 16U, 0U, 0U);
-    emit_cmd_gemm(g_ring_decode, &n, ADDR_FFN_SWIGLU + 0x400U, ADDR_W_SCRATCH, ADDR_X_IN, 4U, 128U, 4U, 1U, 0U, 0U);
+    emit_cmd_gemm(g_ring_decode, &n, ADDR_FFN_SWIGLU + 0x400U, ADDR_W_SCRATCH, ADDR_X_IN, 4U, 128U, 4U, 0U, 0U, 0U);
     return n;
 }
 
