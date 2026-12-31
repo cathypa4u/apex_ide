@@ -77,16 +77,16 @@ REQUIRED_UPSTREAM_IPS = [
     },
     {
         "name": "FondazioneChipsIT/FlooNoC",
-        "role": "Multi-Tile 512-bit Wide Mesh NoC",
+        "role": "Multi-Tile 512-bit Wide Mesh NoC (XY-Mask Broadcast)",
         "disk_globs": [
             "third_party/FlooNoC/Bender.yml",
-            ".bender/git/checkouts/floo_noc-*/Bender.yml",
-            ".bender/git/checkouts/FlooNoC-*/Bender.yml",
+            ".bender/git/checkouts/floo_noc-*/hw/floo_router.sv",
+            ".bender/git/checkouts/FlooNoC-*/hw/floo_router.sv",
         ],
-        "flist_file": "build/apex_full_upstream_bender.flist",
-        "flist_match": "floo_noc",
-        "rtl_bind_file": "rtl/mesh/apex_multitile_mesh_top.sv",
-        "rtl_bind_regex": r"\btile_wide_rx_valid_i\b",
+        "flist_file": "build/spatz_vpu_rtl.flist",
+        "flist_match": "floo_router.sv",
+        "rtl_bind_file": "rtl/mesh/apex_floo_noc_2x2_wide.sv",
+        "rtl_bind_regex": r"\bfloo_router\s*#\s*\(",
         "required_for_compile": True,
     },
     {

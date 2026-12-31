@@ -15,7 +15,7 @@
 
 module apex_cmd_fetcher #(
   parameter int unsigned RING_DEPTH_LOG2 = 6,
-  parameter int unsigned SPLIT_Q_DEPTH   = 4,
+  parameter int unsigned SPLIT_Q_DEPTH   = 8,
   parameter int unsigned NUM_BARRIERS    = 8
 )(
   input  logic         clk_i,

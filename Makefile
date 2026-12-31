@@ -190,9 +190,22 @@ sw-prod-pic-e2e: ensure-upstream gen-tile-rtl gen-lut onnx-compress-compile
 ci-spatz-upstream: ensure-upstream
 	ENABLE_SPATZ_RTL=1 bash scripts/run_upstream_ci.sh $(CFG)
 
-# 4. 4-Tile 2x2 Mesh (65.54 TOPS @ 1 GHz) Real CV32E40X Parallel Co-Sim
+# 4. 4-Tile 2x2 Mesh (65.54 TOPS @ 1 GHz) Real CV32E40X + FlooNoC Parallel Co-Sim
+sim-floo-bcast: ensure-upstream
+	python3 scripts/extract_spatz_flist.py
+	verilator --cc --exe --build -j 0 --sv \
+		-Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
+		-Wno-UNUSED -Wno-TIMESCALEMOD -Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-LATCH \
+		-Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
+		-Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
+		-f build/spatz_vpu_rtl.flist \
+		--top-module apex_floo_noc_2x2_wide --Mdir obj_dir_floo_bcast \
+		rtl/mesh/apex_floo_noc_2x2_wide.sv bench/mesh/tb_floo_noc_broadcast.cpp
+	./obj_dir_floo_bcast/Vapex_floo_noc_2x2_wide
+
 sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 	@if [ ! -f build/cv32e40x_rtl_only.flist ]; then bash scripts/apply_patches.sh; fi
+	python3 scripts/extract_spatz_flist.py
 	$(MAKE) -C sw mesh_4tile
 	DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --cc --exe --build -j 0 --sv \
 		-Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
@@ -200,10 +213,10 @@ sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 		-Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
 		-Wno-PINMISSING -Wno-WIDTHCONCAT -Wno-ALWCOMBORDER -Wno-CASEX \
 		-DUSE_UPSTREAM_CV32E40X -DUSE_UPSTREAM_SPATZ_VPU -DUSE_UPSTREAM_RVV_CC -DUSE_UPSTREAM_MAGIA_TILE \
-		-DUSE_UPSTREAM_OBI -DUSE_UPSTREAM_EVENT_UNIT -DUSE_UPSTREAM_FRACTAL_SYNC \
+		-DUSE_UPSTREAM_OBI -DUSE_UPSTREAM_EVENT_UNIT -DUSE_UPSTREAM_FRACTAL_SYNC -DUSE_UPSTREAM_FLOONOC \
 		-f build/cv32e40x_rtl_only.flist -f build/spatz_vpu_rtl.flist \
 		--top-module apex_multitile_mesh_top --Mdir obj_dir_mesh_2x2 \
-		$(TILE_RTL) rtl/mesh/apex_fractal_sync_tree.sv rtl/mesh/apex_multitile_mesh_top.sv \
+		$(TILE_RTL) rtl/mesh/apex_floo_noc_2x2_wide.sv rtl/mesh/apex_fractal_sync_tree.sv rtl/mesh/apex_multitile_mesh_top.sv \
 		bench/mesh/tb_multitile_2x2_mesh.cpp
 	./obj_dir_mesh_2x2/Vapex_multitile_mesh_top build/fw_4tile_v38_cmd.hex
 

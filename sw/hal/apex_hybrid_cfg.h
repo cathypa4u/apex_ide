@@ -53,7 +53,7 @@
 #define APEX_XDMA_L2_BITS          (512U)
 #define APEX_XDMA_TCDM_BITS        (512U)
 #define APEX_XDMA_DEC_CLUSTERS     (1U)
-#define APEX_XDMA_DEC_WAYS         (8U)
+#define APEX_XDMA_DEC_WAYS         (32U)
 #define APEX_XDMA_DEC_EN           (1U)
 #define APEX_XDMA_MACRO_EN         (1U)
 #define APEX_XDMA_PIPE_STAGE_RECON (1U)

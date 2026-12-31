@@ -27,6 +27,10 @@ static apex_cmd_256_t g_ring_naive[48];
 static apex_cmd_256_t g_ring_opt[48];
 
 static uint32_t run_mlir_ring(apex_cmd_256_t* ring, uint32_t n_cmds, uint32_t phase_id) {
+    GEMM_WR(0x20U, 0x2U); XDMA_WR(0x20U, 0x2U); VPU_WR(0x40U, 0x8U);
+    apex_gemm_dpe_set_mode(0U, 0x00FFU);
+    XDMA_WR(0x0CU, 64U); VPU_WR(0x04U, 128U); VPU_WR(0x14U, 128U);
+    GEMM_WR(0x1CU, (1U << 16) | (1U << 8) | 1U);
     MBOX_WR(0x50U, 1U); // Reset fetcher pointers & credits
     MBOX_WR(0x40U, (uint32_t)(uintptr_t)ring);
     prof_phase(phase_id);

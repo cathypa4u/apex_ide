@@ -39,6 +39,7 @@ class OpNode:
     dst_addr: int = 0
     byp_b: int = 0       # Bypass #1 (xDMA -> GEMM Port B)
     byp_c: int = 0       # Bypass #2 (GEMM Port C -> VPU)
+    byp_dst: int = 0     # xDMA dst_ch (1 = APEX_CH_BYPASS_XDMA_B)
     byp_in_vpu: int = 0  # VPU consumes Bypass #2
     wait_mask: int = 0
     sig_mask: int = 0
@@ -76,17 +77,20 @@ def parse_mlir(path: pathlib.Path) -> List[OpNode]:
         ops.append(OpNode(len(ops), res, op_kind, fu, attrs, operands, est_cyc=cyc))
     return ops
 
-def pass1_tcdm_slot_alloc(ops: List[OpNode]) -> Dict[str, int]:
-    """Pass 1: Liveness-aware TCDM Ping-Pong Virtual Slot Allocation (4KB slots)."""
+def pass1_tcdm_slot_alloc(ops: List[OpNode], sb_color: bool = False) -> Dict[str, int]:
+    """Pass 1: Liveness-aware TCDM Ping-Pong Virtual Slot Allocation (4KB slots + optional Superbank Coloring)."""
     tensor_addr: Dict[str, int] = {"%x_in": 0x0000}
     next_slot = 1
+    xdma_slot = 0
     for op in ops:
         if op.op_kind == "apex.xdma_load":
-            # Weight scratch ping-pong (0x4000 / 0x4800)
-            addr = 0x4000 if (op.idx % 2 == 0) else 0x4800
+            # Weight scratch ping-pong (natural XOR-swizzled disjoint Dual-Superbanks)
+            addr = 0x4000 if (xdma_slot % 2 == 0) else 0x4800
+            xdma_slot += 1
         elif op.op_kind == "apex.xdma_store":
             addr = op.attrs.get("l2_addr", 0x82000000)
         else:
+            # 0x0400 stride cycles addr[11:9] -> {0,2,4,6} across all 4 Dual-Superbanks under XOR swizzle
             addr = 0x1000 + (next_slot % 12) * 0x0400
             next_slot += 1
         tensor_addr[op.res] = addr
@@ -106,7 +110,7 @@ def compile_naive(ops_orig: List[OpNode]) -> List[OpNode]:
     """Naive MLIR Lowering: No Bypass, credit-balanced barrier per RAW edge."""
     import copy
     ops = copy.deepcopy(ops_orig)
-    pass1_tcdm_slot_alloc(ops)
+    pass1_tcdm_slot_alloc(ops, sb_color=False)
     prod = {op.res: op for op in ops}
     credit_avail: Dict[int, int] = {FU_GEMM: 0, FU_XDMA: 0, FU_VPU: 0, FU_RVV: 0}
     seen_res_fu = set()
@@ -128,13 +132,13 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
     """4-Pass Optimizing MLIR Lowering (Target-Driven from apex_compiler_target.json)."""
     import copy
     ops = copy.deepcopy(ops_orig)
-    pass1_tcdm_slot_alloc(ops)
+    pass1_tcdm_slot_alloc(ops, sb_color=True)
 
     # v45: Bind Static KV Mixed-Type Policy (Compiler) + Dynamic Tier-2 Auto (Runtime) on xDMA Write Path
     kv_cfg = target.get("cmd_ctrl", {}).get("kv_compressor", {})
     kv_t2_auto = 1 if kv_cfg.get("tier2_sparse", False) else 0
     for op in ops:
-        if op.op_kind == "apex.xdma_store":
+        if op.op_kind == "apex.xdma_store" and kv_t2_auto == 1:
             # Encode static K/V base format (3=ZP_INT4, 0=MXFP4) + runtime Tier-2 policy bit
             op.attrs["fmt"] = (kv_t2_auto << 3) | 3
 
@@ -157,6 +161,10 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             p_b = prod.get(op.operands[1])
             if p_b and p_b.op_kind == "apex.xdma_load" and use_cnt.get(p_b.res, 0) == 1:
                 op.byp_b = 1
+                # Only tag self-directed Bypass #1 FIFO when producer beats cover consumer K-slices
+                req_beats = op.attrs.get("k_slices", 4) * 8
+                if p_b.attrs.get("beats", 16) >= req_beats:
+                    p_b.byp_dst = 1
                 bypass_edges.add((p_b.res, op.res))
         # Bypass #2: 1:1 matmul -> vpu_epilogue (Softmax / RMSNorm / SwiGLU)
         if has_byp2 and op.op_kind == "apex.vpu_epilogue" and len(op.operands) == 1:
@@ -166,36 +174,103 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
                 op.byp_in_vpu = 1
                 bypass_edges.add((p_a.res, op.res))
 
-    # Pass 3: Named Barrier Graph Coloring (Omit barrier on HW valid/ready bypass edges
-    # and never over-consume counting semaphore credits on fan-out producers!)
+    # Pass 4: Consumer-Driven Bounded-Lookahead Latency-Hiding Scheduler
+    # Prevents filling the 4-deep xDMA fetcher queue and HoL-blocking GEMM/VPU!
+    remaining = list(ops)
+    done_res = {"%x_in"}
+
+    # Identify which ops directly or indirectly feed a matmul operand
+    consumers: Dict[str, List[OpNode]] = {}
+    for op in ops:
+        for arg in op.operands:
+            consumers.setdefault(arg, []).append(op)
+
+    def unblocks_matmul(op: OpNode) -> bool:
+        return any(c.op_kind == "apex.matmul" for c in consumers.get(op.res, []))
+
+    # Bottom-up critical-path depth to graph sink (prioritizes %s3->%p3->%attn_o->%o_proj over leaf ops)
+    crit_depth: Dict[str, int] = {}
+    for op in reversed(ops):
+        crit_depth[op.res] = 1 + max((crit_depth.get(c.res, 0) for c in consumers.get(op.res, [])), default=0)
+
+    # Precompute earliest matmul index consuming each Bypass #1 xdma_load
+    xdma_consumer_idx: Dict[str, int] = {}
+    for op in ops:
+        if op.op_kind == "apex.matmul":
+            for arg in op.operands:
+                p = prod.get(arg)
+                if p and p.op_kind == "apex.xdma_load" and p.byp_dst == 1:
+                    xdma_consumer_idx[p.res] = min(xdma_consumer_idx.get(p.res, op.idx), op.idx)
+
+    xdma_in_flight = 0
+    last_gemm_res: Optional[str] = None
+    sched: List[OpNode] = []
+    sched_pos: Dict[str, int] = {}
+    while remaining:
+        ready = [
+            op for op in remaining
+            if all((a not in prod) or (a in done_res) for a in op.operands)
+        ]
+        if not ready:
+            sched.extend(remaining)
+            break
+
+        def has_recent_vpu_rvv_dep(op: OpNode) -> int:
+            cur_idx = len(sched)
+            for a in op.operands:
+                p = prod.get(a)
+                if p and p.fu in (FU_VPU, FU_RVV) and (a, op.res) not in bypass_edges:
+                    if (cur_idx - sched_pos.get(a, -99)) <= 2:
+                        return 1
+            return 0
+
+        def sched_key(op: OpNode):
+            # 0: VPU/RVV ops that unblock a waiting matmul (run immediately in parallel)
+            if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc") and unblocks_matmul(op):
+                return (0, 0, 0, -crit_depth.get(op.res, 1), op.idx)
+            # 1: xdma_load ONLY while in-flight xdma loads < 1 (1-ahead prefetch, zero %q delay!)
+            if op.op_kind == "apex.xdma_load" and xdma_in_flight < 1:
+                return (1, 0, 0, xdma_consumer_idx.get(op.res, op.idx), op.idx)
+            # 2: Ready background ops (kv_quant, kv_wb, trailing epilogues) overlap with matmul
+            if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc", "apex.xdma_store"):
+                return (2, 0, 0, op.idx, op.idx)
+            # 3: Ready matmul (avoid B2B RAW & recent VPU/RVV; prioritize critical-path depth!)
+            if op.op_kind == "apex.matmul":
+                is_b2b_raw = 1 if (last_gemm_res and last_gemm_res in op.operands) else 0
+                return (3, is_b2b_raw, has_recent_vpu_rvv_dep(op), -crit_depth.get(op.res, 1), op.idx)
+            # 4: Remaining xdma_load (fallback if no matmul is ready)
+            return (4, 0, 0, xdma_consumer_idx.get(op.res, op.idx), op.idx)
+
+        pick = min(ready, key=sched_key)
+        sched_pos[pick.res] = len(sched)
+        sched.append(pick)
+        done_res.add(pick.res)
+        remaining.remove(pick)
+        if pick.op_kind == "apex.xdma_load":
+            xdma_in_flight += 1
+        elif pick.op_kind == "apex.matmul":
+            last_gemm_res = pick.res
+            for arg in pick.operands:
+                p = prod.get(arg)
+                if p and p.op_kind == "apex.xdma_load" and xdma_in_flight > 0:
+                    xdma_in_flight -= 1
+
+    # Pass 3: Named Barrier Graph Coloring on FINAL scheduled order
+    # (Omit barrier on HW valid/ready bypass edges and never over-consume credits!)
     credit_avail: Dict[int, int] = {FU_GEMM: 0, FU_XDMA: 0, FU_VPU: 0, FU_RVV: 0}
     seen_res_fu = set()
-    for op in ops:
+    for op in sched:
         op.sig_mask = EVT_BIT[op.fu]
         wmask = 0
         for arg in op.operands:
             if arg in prod and (arg, op.res) not in bypass_edges:
                 p = prod[arg]
-                # Same-FU in-order queue guarantees RAW without explicit barrier;
-                # consume each producer FU credit at most once per (arg, consumer_fu).
                 if p.fu != op.fu and (arg, op.fu) not in seen_res_fu and credit_avail[p.fu] > 0:
                     wmask |= EVT_BIT[p.fu]
                     credit_avail[p.fu] -= 1
                     seen_res_fu.add((arg, op.fu))
         op.wait_mask = wmask
         credit_avail[op.fu] += 1
-
-    # Pass 4: Modulo Scheduling / Prefetch Hoisting (hoist independent xDMA loads earlier
-    # so 4-Lane Split-Queue overlaps xDMA(t+1) with GEMM(t) & VPU(t-1))
-    # Keep topological order while hoisting xdma_load ahead of prior non-dependent VPU/RVV ops
-    sched: List[OpNode] = []
-    for op in ops:
-        if op.op_kind == "apex.xdma_load" and len(sched) >= 2:
-            # Hoist 1 slot earlier if previous op is VPU/RVV and not our producer
-            if sched[-1].fu in (FU_VPU, FU_RVV) and sched[-1].res not in op.operands:
-                sched.insert(len(sched) - 1, op)
-                continue
-        sched.append(op)
 
     return sched
 
@@ -235,7 +310,7 @@ def emit_c_header(naive_ops: List[OpNode], opt_ops: List[OpNode], dec_ops: List[
                 fmt = op.attrs.get("fmt", 0)
                 lines.append(
                     f"    mlir_emit_xdma(ring, &n, 0x{op.src_a_addr:08X}U, 0x{op.dst_addr:04X}U, "
-                    f"{beats}U, {fmt}U, 0x{op.wait_mask:X}U); // {op.res}"
+                    f"{beats}U, {fmt}U, {op.byp_dst}U, 0x{op.wait_mask:X}U); // {op.res}"
                 )
             elif op.op_kind == "apex.vpu_epilogue":
                 beats = op.attrs.get("beats", 8)
@@ -277,7 +352,7 @@ def emit_c_header(naive_ops: List[OpNode], opt_ops: List[OpNode], dec_ops: List[
                 l1_off = op.dst_addr & 0x0FFF
                 lines.append(
                     f"    mlir_emit_xdma_base(ring, &n, {ba}, 0x{l2_off:06X}U, {bc}, 0x{l1_off:04X}U, "
-                    f"{beats}U, {fmt}U, 0x{op.wait_mask:X}U); // {op.res}"
+                    f"{beats}U, {fmt}U, {op.byp_dst}U, 0x{op.wait_mask:X}U); // {op.res}"
                 )
             elif op.op_kind == "apex.vpu_epilogue":
                 beats = op.attrs.get("beats", 8); lut_op = op.attrs.get("lut_op", 0)
@@ -324,9 +399,11 @@ static inline void mlir_emit_gemm(apex_cmd_256_t* r, uint32_t* n,
 
 static inline void mlir_emit_xdma(apex_cmd_256_t* r, uint32_t* n,
                                   uint32_t l2, uint32_t l1, uint16_t beats,
-                                  uint8_t fmt, uint8_t wait_evt) {{
+                                  uint8_t fmt, uint8_t byp_dst, uint8_t wait_evt) {{
     apex_cmd_256_t* c = &r[(*n)++];
-    uint32_t flg = apex_cmd_pack_flags(APEX_CH_L2_AXI4, APEX_CH_TCDM, APEX_CH_TCDM, 0, 0, 0, 0, 1);
+    uint32_t flg = apex_cmd_pack_flags(APEX_CH_L2_AXI4, APEX_CH_TCDM,
+                                       byp_dst ? APEX_CH_BYPASS_XDMA_B : APEX_CH_TCDM,
+                                       0, 0, 0, 0, 1);
     c->header    = apex_cmd_pack_header(APEX_FU_XDMA, fmt, wait_evt, APEX_EVT_XDMA, 0, flg);
     c->addr_a_lo = l2; c->addr_a_hi = 0U; c->addr_b = 0U; c->addr_c = l1;
     c->dims_mnk  = ((uint32_t)beats << 20);
@@ -378,9 +455,11 @@ static inline void mlir_emit_gemm_base(apex_cmd_256_t* r, uint32_t* n,
 static inline void mlir_emit_xdma_base(apex_cmd_256_t* r, uint32_t* n,
                                        uint8_t ba, uint32_t l2_off,
                                        uint8_t bc, uint32_t l1_off,
-                                       uint16_t beats, uint8_t fmt, uint8_t wait_evt) {{
+                                       uint16_t beats, uint8_t fmt, uint8_t byp_dst, uint8_t wait_evt) {{
     apex_cmd_256_t* c = &r[(*n)++];
-    uint32_t flg = apex_cmd_pack_flags(APEX_CH_L2_AXI4, APEX_CH_TCDM, APEX_CH_TCDM, 0, 0, 0, 0, 1);
+    uint32_t flg = apex_cmd_pack_flags(APEX_CH_L2_AXI4, APEX_CH_TCDM,
+                                       byp_dst ? APEX_CH_BYPASS_XDMA_B : APEX_CH_TCDM,
+                                       0, 0, 0, 0, 1);
     c->header    = apex_cmd_pack_header(APEX_FU_XDMA, fmt, wait_evt, APEX_EVT_XDMA, 0, flg);
     c->addr_a_lo = l2_off;
     c->addr_a_hi = apex_cmd_pack_base_a_hi(ba, 0U);

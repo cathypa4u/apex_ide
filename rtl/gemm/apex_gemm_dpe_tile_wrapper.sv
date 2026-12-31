@@ -192,7 +192,7 @@ module apex_gemm_dpe_tile_wrapper
 
   wire can_handoff_drain  = (dr_st_q == DR_IDLE);
   wire has_next_k         = (k_slices_rem_q > 16'd1);
-  wire has_xcmd_ready     = (!has_next_k) && cmd_valid && (cmd_desc.ptr_a != dr_c_addr_q);
+  wire has_xcmd_ready     = (!has_next_k) && cmd_valid && ((dr_st_q == DR_IDLE) || (cmd_desc.ptr_a != dr_c_addr_q));
   wire overlap_preload_req = (st_q == ST_COMPUTE) && (has_next_k || has_xcmd_ready) && !preload_done_q;
 
   wire preload_fire = ((st_q == ST_PRELOAD) || overlap_preload_req) && (hci_a_gnt_i || hci_a_rvalid_i);
@@ -207,7 +207,7 @@ module apex_gemm_dpe_tile_wrapper
   // Cross-Command seamless pop on last beat of current command!
   wire xcmd_seamless_pop = (st_q == ST_COMPUTE) && comp_last_beat && !has_next_k && (tile_loops_rem_q <= 16'd1)
                            && can_handoff_drain && cmd_valid && (preload_done_q || ovl_fin_now)
-                           && (cmd_desc.ptr_a != dr_c_addr_q);
+                           && ((dr_st_q == DR_IDLE) || (cmd_desc.ptr_a != dr_c_addr_q));
 
   assign cmd_ready              = ((st_q == ST_IDLE) && ((dr_st_q == DR_IDLE) || (dr_bank_q != active_psum_bank_q)))
                                   || xcmd_seamless_pop;
@@ -217,7 +217,9 @@ module apex_gemm_dpe_tile_wrapper
   assign perf_tcdm_reads_saved_o = reads_saved_q;
 
   assign hci_a_req_o    = (st_q == ST_PRELOAD) || overlap_preload_req;
-  assign hci_a_addr_o   = (st_q == ST_COMPUTE && !has_next_k) ? xcmd_a_addr_q : cur_a_addr_q;
+  assign hci_a_addr_o   = (st_q == ST_COMPUTE && !has_next_k)
+                          ? (cmd_desc.ptr_a + ({16'd0, preload_step_q} * 32'(HCI_A_W / 8)))
+                          : cur_a_addr_q;
   assign hci_b_req_o    = (st_q == ST_COMPUTE) && !act_desc_q.direct_xdma_b_en;
   assign hci_b_addr_o   = cur_b_addr_q;
   assign xdma_b_ready_o = (st_q == ST_COMPUTE) && act_desc_q.direct_xdma_b_en;
@@ -459,7 +461,8 @@ module apex_gemm_dpe_tile_wrapper
                     tile_loops_rem_q <= 16'd1;
                     first_k_q        <= 1'b1;
                     pass_idx_q       <= 2'd0;
-                    cur_a_addr_q     <= xcmd_a_addr_q;
+                    cur_a_addr_q     <= cmd_desc.ptr_a
+                                        + (dpe_decode_bcast_q ? 32'(HCI_A_W / 8) : 32'(N_BLK * (HCI_A_W / 8)));
                     cur_b_addr_q     <= cmd_desc.ptr_b;
                     xcmd_preloaded_q <= 1'b0;
                     st_q             <= ST_COMPUTE;

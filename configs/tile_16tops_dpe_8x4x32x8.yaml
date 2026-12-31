@@ -116,7 +116,7 @@ xdma:
   tcdm_width_bits: "auto"
   inline_transpose_enable: true
   inline_mxfp11_decode_enable: true
-  decompressor_ways: 8
+  decompressor_ways: 32
   pipe_stage_recon: true
   split_scale_stream_enable: true
   dual_channel_rw_enable: true     # v42 Dual-Channel xDMA (Read Prefetch || KV Writeback)

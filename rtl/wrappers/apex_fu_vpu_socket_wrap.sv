@@ -139,7 +139,43 @@ module apex_fu_vpu_socket_wrap
   logic                       gemm_c_pack_valid, gemm_c_pack_ready;
 
   wire eff_byp_en = BYP_RX_EN && byp_rx_en_i;
-  assign byp_rx_ready_o = BYP_RX_EN ? gemm_c_pack_ready : 1'b0;
+
+  // 16-deep Bypass #2 decoupling FIFO (prevents GEMM DR_DRAIN stalls on VPU backpressure)
+  localparam int unsigned BYP2_DEPTH = 16;
+  localparam int unsigned BYP2_PTR_W = $clog2(BYP2_DEPTH);
+  logic [APEX_GEMM_HCI_C_BITS-1:0] byp2_mem_q [0:BYP2_DEPTH-1];
+  logic [BYP2_PTR_W-1:0]           byp2_wr_ptr_q, byp2_rd_ptr_q;
+  logic [BYP2_PTR_W:0]             byp2_cnt_q;
+  wire byp2_fifo_full  = (byp2_cnt_q == BYP2_DEPTH[BYP2_PTR_W:0]);
+  wire byp2_fifo_empty = (byp2_cnt_q == '0);
+  wire byp2_fifo_push  = eff_byp_en && byp_rx_valid_i && !byp2_fifo_full;
+  wire byp2_fifo_pop   = !byp2_fifo_empty && gemm_c_pack_ready;
+  assign byp_rx_ready_o = BYP_RX_EN ? !byp2_fifo_full : 1'b0;
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      byp2_wr_ptr_q <= '0;
+      byp2_rd_ptr_q <= '0;
+      byp2_cnt_q    <= '0;
+    end else if (byp_rx_flush_i) begin
+      byp2_wr_ptr_q <= '0;
+      byp2_rd_ptr_q <= '0;
+      byp2_cnt_q    <= '0;
+    end else begin
+      if (byp2_fifo_push) begin
+        byp2_mem_q[byp2_wr_ptr_q] <= byp_rx_data_i;
+        byp2_wr_ptr_q             <= byp2_wr_ptr_q + BYP2_PTR_W'(1);
+      end
+      if (byp2_fifo_pop) begin
+        byp2_rd_ptr_q <= byp2_rd_ptr_q + BYP2_PTR_W'(1);
+      end
+      unique case ({byp2_fifo_push, byp2_fifo_pop})
+        2'b10:   byp2_cnt_q <= byp2_cnt_q + (BYP2_PTR_W+1)'(1);
+        2'b01:   byp2_cnt_q <= byp2_cnt_q - (BYP2_PTR_W+1)'(1);
+        default: byp2_cnt_q <= byp2_cnt_q;
+      endcase
+    end
+  end
 
   apex_bypass_c_packer #(
     .IN_W  ( APEX_GEMM_HCI_C_BITS ),
@@ -149,9 +185,9 @@ module apex_fu_vpu_socket_wrap
     .rst_ni              ( rst_ni                          ),
     .pack_2beat_en_i     ( bypass_pack_en_i                ),
     .flush_i             ( byp_rx_flush_i                  ),
-    .in_valid_i          ( eff_byp_en && byp_rx_valid_i    ),
+    .in_valid_i          ( !byp2_fifo_empty                ),
     .in_ready_o          ( gemm_c_pack_ready               ),
-    .in_data_i           ( byp_rx_data_i                   ),
+    .in_data_i           ( byp2_mem_q[byp2_rd_ptr_q]       ),
     .out_valid_o         ( gemm_c_pack_valid               ),
     .out_ready_i         ( fused_in_ready                  ),
     .out_data_o          ( gemm_c_to_spatz_data            ),

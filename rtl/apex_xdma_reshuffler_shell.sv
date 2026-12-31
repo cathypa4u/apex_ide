@@ -101,6 +101,7 @@ module apex_xdma_reshuffler_shell
   output logic                busy_o,
   output logic                evt_done_irq_o,
   output logic                fifo_space_o,
+  output logic                byp_gemm_en_o,
   input  logic [3:0]          evt_irq_vec_i
 );
 
@@ -124,6 +125,7 @@ module apex_xdma_reshuffler_shell
     logic              split_scale_en;
     logic              axi_mode_en;
     logic              axi_dir;
+    logic              byp_gemm_en;
     logic              pack_mode;
     logic              bypass_codec;
     logic [7:0]        base_val;
@@ -144,6 +146,7 @@ module apex_xdma_reshuffler_shell
     d.split_scale_en = 1'b1;
     d.axi_mode_en    = 1'b0;
     d.axi_dir        = 1'b0;
+    d.byp_gemm_en    = 1'b0;
     d.pack_mode      = 1'b0;
     d.bypass_codec   = 1'b0;
     d.base_val       = 8'd127;
@@ -162,7 +165,7 @@ module apex_xdma_reshuffler_shell
   logic [ADDR_W-1:0] cur_dst_q, cur_scale_q;
   logic [15:0]       rem_tx_beats_q;
   logic [15:0]       wb_rem_rd_reqs_q;
-  logic              run_q, done_pulse_q, rvalid_q, start_pulse_q;
+  logic              run_q, done_pulse_q, rvalid_q, start_pulse_q, chain_no_flush_q;
   logic [31:0]       rdata_q, perf_in_beats, perf_dec_beats;
 
   // Codebook & Path-B Metadata CSR registers
@@ -192,7 +195,8 @@ module apex_xdma_reshuffler_shell
   wire fifo_full   = (cnt_q == CNT_W'(EFF_DEPTH));
   wire do_soft_rst = reg_req_i && reg_we_i && (reg_addr_i == 8'h20) && reg_wdata_i[1];
   wire head_evt_met = ((fifo_wait_q[rd_ptr_q] & ~(evt_seen_q | evt_irq_vec_i)) == 4'b0000);
-  wire do_pop       = !do_soft_rst && !run_q && !axi_busy && !fifo_empty && head_evt_met;
+  wire last_beat_fin = is_l2_to_l1 && tcdm_tx_valid_o && tcdm_tx_ready_i && (rem_tx_beats_q == 16'd1);
+  wire do_pop       = !do_soft_rst && (!run_q || last_beat_fin) && !axi_busy && !fifo_empty && head_evt_met;
   wire can_push    = !fifo_full || do_pop;
   wire do_push     = !do_soft_rst && reg_req_i && reg_we_i && (reg_addr_i == 8'h20) &&
                      (reg_wdata_i[0] || reg_wdata_i[2]) && can_push && (shadow_q.num_beats != 16'd0);
@@ -313,7 +317,7 @@ module apex_xdma_reshuffler_shell
       ) u_mxfp11_dec (
         .clk_i            ( clk_i                                           ),
         .rst_ni           ( rst_ni                                          ),
-        .flush_i          ( start_pulse_q || soft_rst_flush_q               ),
+        .flush_i          ( (start_pulse_q && !chain_no_flush_q) || soft_rst_flush_q ),
         .dec_en_i         ( act_q.mxfp_dec_en                               ),
         .fmt_sel_i        ( act_q.dec_fmt_sel                               ),
         .split_scale_en_i ( act_q.split_scale_en && APEX_XDMA_SPLIT_SCALE_EN),
@@ -413,6 +417,7 @@ module apex_xdma_reshuffler_shell
       run_q             <= 1'b0;
       done_pulse_q      <= 1'b0;
       start_pulse_q     <= 1'b0;
+      chain_no_flush_q  <= 1'b0;
       soft_rst_flush_q  <= 1'b0;
       rvalid_q          <= 1'b0;
       rdata_q           <= 32'd0;
@@ -425,6 +430,7 @@ module apex_xdma_reshuffler_shell
       rvalid_q          <= reg_req_i && reg_gnt_o;
       done_pulse_q      <= 1'b0;
       start_pulse_q     <= 1'b0;
+      chain_no_flush_q  <= 1'b0;
       soft_rst_flush_q  <= 1'b0;
       cfg_we_q          <= 1'b0;
       meta_fifo_push_q  <= 1'b0;
@@ -489,6 +495,9 @@ module apex_xdma_reshuffler_shell
           wb_rem_rd_reqs_q <= total_beats;
           run_q            <= 1'b1;
           start_pulse_q    <= 1'b1;
+          chain_no_flush_q <= last_beat_fin && act_q.byp_gemm_en &&
+                              fifo_mem_q[rd_ptr_q].byp_gemm_en &&
+                              (act_q.dec_fmt_sel == fifo_mem_q[rd_ptr_q].dec_fmt_sel);
           if (EFF_DEPTH > 1) rd_ptr_q <= rd_ptr_q + PTR_W'(1);
         end
         unique case ({do_push, do_pop})
@@ -552,5 +561,7 @@ module apex_xdma_reshuffler_shell
       end
     end
   end
+
+  assign byp_gemm_en_o = run_q && act_q.byp_gemm_en;
 
 endmodule

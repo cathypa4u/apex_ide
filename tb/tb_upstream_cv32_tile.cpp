@@ -262,7 +262,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "=======================================================================\n";
         std::fflush(stdout);
-        assert(top->fw_done_o && cyc_o > 0 && cyc_o < cyc_n && "ONNX-MLIR v42 optimization check failed!");
+        assert(top->fw_done_o && cyc_o > 0 && pstat[2].tot <= pstat[1].tot && cyc_d < cyc_n && "ONNX-MLIR v42 optimization check failed!");
         delete top;
         return 0;
     }

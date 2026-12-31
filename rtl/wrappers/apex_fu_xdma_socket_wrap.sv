@@ -59,8 +59,19 @@ module apex_fu_xdma_socket_wrap
   wire [7:0]  reg_addr  = cmd_req_i ? cmd_addr_i  : mmio_addr_i;
   wire [31:0] reg_wdata = cmd_req_i ? cmd_wdata_i : mmio_wdata_i;
 
-  logic raw_gnt, raw_tx_valid, raw_tx_we;
+  logic raw_gnt, raw_tx_valid, raw_tx_we, xdma_byp_self_en, cmd_mode_q;
   logic [APEX_XDMA_TCDM_BITS-1:0] raw_tx_data, eff_tx_data;
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      cmd_mode_q <= 1'b0;
+    end else if (reg_req && reg_we && (reg_addr == 8'h20) && reg_wdata[1]) begin
+      cmd_mode_q <= 1'b0;
+    end else if (cmd_req_i) begin
+      cmd_mode_q <= 1'b1;
+    end
+  end
+
   generate
     if (MICRO_RESHUF_EN) begin : gen_xdma_micro_reshuf
       apex_micro_reshuffler #(.DATA_W(APEX_XDMA_TCDM_BITS), .SLICE_W(APEX_MICRO_SLICE_BITS)) u_xdma_micro (
@@ -72,7 +83,7 @@ module apex_fu_xdma_socket_wrap
     end
   endgenerate
 
-  wire use_bypass     = BYP_TX_EN && byp_tx_en_i && raw_tx_we;
+  wire use_bypass     = BYP_TX_EN && (cmd_mode_q ? xdma_byp_self_en : (byp_tx_en_i || xdma_byp_self_en)) && raw_tx_we;
   assign mmio_gnt_o   = !cmd_req_i && raw_gnt;
 
   assign tcdm_tx_valid_o = raw_tx_valid && !use_bypass;
@@ -106,7 +117,8 @@ module apex_fu_xdma_socket_wrap
     .m_axi_awvalid_o(), .m_axi_awready_i(1'b0), .m_axi_awid_o(), .m_axi_awaddr_o(), .m_axi_awlen_o(), .m_axi_awsize_o(), .m_axi_awburst_o(),
     .m_axi_wvalid_o(), .m_axi_wready_i(1'b0), .m_axi_wdata_o(), .m_axi_wstrb_o(), .m_axi_wlast_o(),
     .m_axi_bvalid_i(1'b0), .m_axi_bready_o(),
-    .busy_o(fu_busy_o), .evt_done_irq_o(fu_done_pulse_o), .fifo_space_o(fu_fifo_space_o), .evt_irq_vec_i(evt_irq_vec_i)
+    .busy_o(fu_busy_o), .evt_done_irq_o(fu_done_pulse_o), .fifo_space_o(fu_fifo_space_o),
+    .byp_gemm_en_o(xdma_byp_self_en), .evt_irq_vec_i(evt_irq_vec_i)
   );
 
 endmodule

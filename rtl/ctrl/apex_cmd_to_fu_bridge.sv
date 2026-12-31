@@ -128,9 +128,10 @@ module apex_cmd_to_fu_bridge (
     logic [11:0] beats_val;
     logic [31:0] xdma_ctrl_val;
     beats_val     = (xdma_cmd_q[191:180] == 12'd0) ? 12'd1 : xdma_cmd_q[191:180];
-    xdma_ctrl_val = (xdma_cmd_q[7:4] == 4'hF)
+    xdma_ctrl_val = ((xdma_cmd_q[7:4] == 4'hF)
                     ? (32'd1 << 10)
-                    : ((32'd1 << 10) | ({28'd0, xdma_cmd_q[7:4]} << 6) | (32'd1 << 5) | (32'd2 << 2));
+                    : ((32'd1 << 10) | ({28'd0, xdma_cmd_q[7:4]} << 6) | (32'd1 << 5) | (32'd2 << 2)))
+                    | ((xdma_cmd_q[25:24] == 2'd1) ? (32'd1 << 13) : 32'd0);
     xdma_ctrl_req_o   = xdma_act_q;
     xdma_ctrl_addr_o  = 8'h00;
     xdma_ctrl_wdata_o = 32'd0;

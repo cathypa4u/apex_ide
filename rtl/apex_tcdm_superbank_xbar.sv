@@ -115,21 +115,22 @@ module apex_tcdm_superbank_xbar
   assign sb_s = calc_sb_id(spatz_addr_i);
   assign sb_x = calc_sb_id(xdma_addr_i);
 
-  // Priority: GEMM_C (drain) > GEMM_A > GEMM_B > SPATZ > XDMA
-  logic conflict_a, conflict_b, conflict_s, conflict_x;
-  assign gemm_c_gnt_o = gemm_c_req_i;
-  assign conflict_a   = gemm_a_req_i && (gemm_c_gnt_o && sb_hit(sb_a, A_IS_DUAL, sb_c, 1'b0));
-  assign gemm_a_gnt_o = gemm_a_req_i && !conflict_a;
-  assign conflict_b   = gemm_b_req_i && ((gemm_c_gnt_o && sb_hit(sb_b, B_IS_DUAL, sb_c, 1'b0)) ||
-                                         (gemm_a_gnt_o && sb_hit(sb_b, B_IS_DUAL, sb_a, A_IS_DUAL)));
+  // Priority: GEMM_A > GEMM_B > GEMM_C (drain) > SPATZ > XDMA
+  logic conflict_a, conflict_b, conflict_c, conflict_s, conflict_x;
+  assign conflict_a   = 1'b0;
+  assign gemm_a_gnt_o = gemm_a_req_i;
+  assign conflict_b   = gemm_b_req_i && (gemm_a_gnt_o && sb_hit(sb_b, B_IS_DUAL, sb_a, A_IS_DUAL));
   assign gemm_b_gnt_o = gemm_b_req_i && !conflict_b;
-  assign conflict_s   = spatz_req_i  && ((gemm_c_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_c, 1'b0)) ||
-                                         (gemm_a_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_a, A_IS_DUAL)) ||
-                                         (gemm_b_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_b, B_IS_DUAL)));
+  assign conflict_c   = gemm_c_req_i && ((gemm_a_gnt_o && sb_hit(sb_c, 1'b0, sb_a, A_IS_DUAL)) ||
+                                         (gemm_b_gnt_o && sb_hit(sb_c, 1'b0, sb_b, B_IS_DUAL)));
+  assign gemm_c_gnt_o = gemm_c_req_i && !conflict_c;
+  assign conflict_s   = spatz_req_i  && ((gemm_a_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_a, A_IS_DUAL)) ||
+                                         (gemm_b_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_b, B_IS_DUAL)) ||
+                                         (gemm_c_gnt_o && sb_hit(sb_s, S_IS_DUAL, sb_c, 1'b0)));
   assign spatz_gnt_o  = spatz_req_i  && !conflict_s;
-  assign conflict_x   = xdma_req_i   && ((gemm_c_gnt_o && sb_hit(sb_x, 1'b0, sb_c, 1'b0)) ||
-                                         (gemm_a_gnt_o && sb_hit(sb_x, 1'b0, sb_a, A_IS_DUAL)) ||
+  assign conflict_x   = xdma_req_i   && ((gemm_a_gnt_o && sb_hit(sb_x, 1'b0, sb_a, A_IS_DUAL)) ||
                                          (gemm_b_gnt_o && sb_hit(sb_x, 1'b0, sb_b, B_IS_DUAL)) ||
+                                         (gemm_c_gnt_o && sb_hit(sb_x, 1'b0, sb_c, 1'b0)) ||
                                          (spatz_gnt_o  && sb_hit(sb_x, 1'b0, sb_s, S_IS_DUAL)));
   assign xdma_gnt_o   = xdma_req_i   && !conflict_x;
 

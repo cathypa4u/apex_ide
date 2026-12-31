@@ -76,7 +76,7 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_XDMA_L2_BITS          = 512;
   localparam int unsigned APEX_XDMA_TCDM_BITS        = 512;
   localparam int unsigned APEX_XDMA_DEC_CLUSTERS     = 1;
-  localparam int unsigned APEX_XDMA_DEC_WAYS         = 8;
+  localparam int unsigned APEX_XDMA_DEC_WAYS         = 32;
   localparam bit          APEX_XDMA_DEC_EN           = 1'b1;
   localparam bit          APEX_XDMA_MACRO_EN         = 1'b1;
   localparam bit          APEX_XDMA_SPLIT_SCALE_EN   = 1'b1;

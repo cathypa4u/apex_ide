@@ -27,10 +27,23 @@ module apex_multitile_mesh_top
   output logic [N_TILES-1:0][31:0]                        tile_rodata_addr_o,
   input  logic [N_TILES-1:0][31:0]                        tile_rodata_rdata_i,
 
-  // Wide Data Plane (FlooNoC Wide Stream -> per-tile xDMA)
+  // Wide Data Plane (Direct per-tile OR Real Upstream FlooNoC Shared L2 Port)
   input  logic [N_TILES-1:0]                              tile_wide_rx_valid_i,
   output logic [N_TILES-1:0]                              tile_wide_rx_ready_o,
   input  logic [N_TILES-1:0][APEX_XDMA_L2_BITS-1:0]       tile_wide_rx_data_i,
+
+  // Real Upstream FlooNoC Shared L2 Wide Injection Port (active when l2_floo_en_i == 1)
+  input  logic                                            l2_floo_en_i,
+  input  logic                                            l2_inj_valid_i,
+  output logic                                            l2_inj_ready_o,
+  input  logic [APEX_XDMA_L2_BITS-1:0]                    l2_inj_data_i,
+  input  logic                                            l2_inj_bcast_i,
+  input  logic [1:0]                                      l2_inj_dst_x_i,
+  input  logic [1:0]                                      l2_inj_dst_y_i,
+  output logic [31:0]                                     perf_floo_l2_inj_beats_o,
+  output logic [31:0]                                     perf_floo_bcast_flits_o,
+  output logic [31:0]                                     perf_floo_ucast_flits_o,
+  output logic [N_TILES-1:0][31:0]                        perf_floo_tile_rx_beats_o,
 
   // Global Mesh Status, FractalSync & Aggregated Telemetry
   output logic [N_TILES-1:0]                              tile_fw_done_o,
@@ -52,6 +65,40 @@ module apex_multitile_mesh_top
   logic [N_TILES-1:0][31:0]  tile_tcdm_conflicts;
   logic [N_TILES-1:0][3:0]   tile_prof_phase;
   logic [N_TILES-1:0]        tile_mmio_pulse;
+
+  logic [N_TILES-1:0]                         floo_rx_valid, floo_rx_ready;
+  logic [N_TILES-1:0][APEX_XDMA_L2_BITS-1:0]  floo_rx_data;
+  logic [N_TILES-1:0]                         mux_rx_valid, mux_rx_ready;
+  logic [N_TILES-1:0][APEX_XDMA_L2_BITS-1:0]  mux_rx_data;
+
+  apex_floo_noc_2x2_wide #(
+    .DATA_W ( APEX_XDMA_L2_BITS ),
+    .MESH_X ( MESH_COLS         ),
+    .MESH_Y ( MESH_ROWS         )
+  ) u_floo_noc (
+    .clk_i                ( clk_i                    ),
+    .rst_ni               ( rst_ni                   ),
+    .l2_inj_valid_i       ( l2_floo_en_i && l2_inj_valid_i ),
+    .l2_inj_ready_o       ( l2_inj_ready_o           ),
+    .l2_inj_data_i        ( l2_inj_data_i            ),
+    .l2_inj_bcast_i       ( l2_inj_bcast_i           ),
+    .l2_inj_dst_x_i       ( l2_inj_dst_x_i           ),
+    .l2_inj_dst_y_i       ( l2_inj_dst_y_i           ),
+    .l2_inj_mask_x_i      ( 2'b01                    ),
+    .l2_inj_mask_y_i      ( 2'b01                    ),
+    .tile_wide_rx_valid_o ( floo_rx_valid            ),
+    .tile_wide_rx_ready_i ( floo_rx_ready            ),
+    .tile_wide_rx_data_o  ( floo_rx_data             ),
+    .perf_l2_inj_beats_o  ( perf_floo_l2_inj_beats_o ),
+    .perf_bcast_flits_o   ( perf_floo_bcast_flits_o  ),
+    .perf_ucast_flits_o   ( perf_floo_ucast_flits_o  ),
+    .perf_tile_rx_beats_o ( perf_floo_tile_rx_beats_o )
+  );
+
+  assign mux_rx_valid         = l2_floo_en_i ? floo_rx_valid : tile_wide_rx_valid_i;
+  assign mux_rx_data          = l2_floo_en_i ? floo_rx_data  : tile_wide_rx_data_i;
+  assign floo_rx_ready        = l2_floo_en_i ? mux_rx_ready  : {N_TILES{1'b0}};
+  assign tile_wide_rx_ready_o = l2_floo_en_i ? {N_TILES{1'b0}} : mux_rx_ready;
 
   apex_fractal_sync_tree #(
     .N_TILES ( N_TILES )
@@ -84,9 +131,9 @@ module apex_multitile_mesh_top
           .floo_narrow_instr_rdata_i  ( tile_instr_rdata_i[TID]   ),
           .l2_rodata_addr_o           ( tile_rodata_addr_o[TID]   ),
           .l2_rodata_rdata_i          ( tile_rodata_rdata_i[TID]  ),
-          .floo_wide_rx_valid_i       ( tile_wide_rx_valid_i[TID] ),
-          .floo_wide_rx_ready_o       ( tile_wide_rx_ready_o[TID] ),
-          .floo_wide_rx_data_i        ( tile_wide_rx_data_i[TID]  ),
+          .floo_wide_rx_valid_i       ( mux_rx_valid[TID]         ),
+          .floo_wide_rx_ready_o       ( mux_rx_ready[TID]         ),
+          .floo_wide_rx_data_i        ( mux_rx_data[TID]          ),
           .fsync_req_o                ( fsync_req_vec[TID]        ),
           .fsync_ack_i                ( fsync_ack_vec[TID]        ),
           .fw_done_o                  ( tile_fw_done_o[TID]       ),

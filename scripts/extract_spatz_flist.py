@@ -14,11 +14,15 @@ def main():
         sys.exit(1)
 
     keep_pkgs = ("spatz_vpu", "common_cells", "cvfpu", "fpnew", "fpu_div_sqrt_mvp", "tech_cells_generic",
-                 "reqrsp_interface", "snitch", "riscv-dbg", "axi-", "/axi/", "obi-", "fractal_sync", "event_unit_flex")
+                 "reqrsp_interface", "snitch", "riscv-dbg", "axi-", "/axi/", "obi-", "fractal_sync",
+                 "event_unit_flex", "floo_noc")
     skip_pats = ("_tb.sv", "tb_", "vregfile_fpga.sv", "/test/", "verilator_tb",
                  "tech_cells_generic/src/deprecated/", "pad_functional", "tc_sram_blackbox",
                  "axi_test.sv", "axi_sim_mem.sv", "rand_id_queue",
-                 "fractal_sync_4x4.sv", "fractal_sync_8x8.sv", "fractal_sync_16x16.sv", "fractal_sync_32x32.sv")
+                 "fractal_sync_4x4.sv", "fractal_sync_8x8.sv", "fractal_sync_16x16.sv", "fractal_sync_32x32.sv",
+                 "floo_axi_chimney.sv", "floo_nw_chimney.sv", "floo_axi_router.sv", "floo_nw_router.sv",
+                 "floo_nw_join.sv", "floo_rob.sv", "floo_rob_wrapper.sv", "floo_simple_rob.sv",
+                 "floo_meta_buffer.sv", "floo_id_translation.sv", "floo_cdc.sv")
 
     incdirs = []
     defines = []

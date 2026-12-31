@@ -170,9 +170,50 @@ module apex_hybrid_tile_top
   logic [7:0]                      gemm_scale_a_rdata, gemm_scale_b_rdata;
 
   // Configurable Bypass Matrix Interconnect Signals
-  logic                            byp1_valid, byp1_ready, byp1_active;
-  logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_data;
+  logic                            byp1_wr_valid, byp1_wr_ready;
+  logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_wr_data;
+  logic                            byp1_rd_valid, byp1_rd_ready, byp1_active;
+  logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_rd_data;
   logic                            byp2_active, byp2_ready;
+
+  // 64-deep Bypass #1 elastic prefetch FIFO (2-tile decoupling: xDMA prefetch || GEMM compute)
+  localparam int unsigned BYP1_FIFO_DEPTH = 64;
+  localparam int unsigned BYP1_PTR_W      = $clog2(BYP1_FIFO_DEPTH);
+  logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_mem_q [0:BYP1_FIFO_DEPTH-1];
+  logic [BYP1_PTR_W-1:0]           byp1_wr_ptr_q, byp1_rd_ptr_q;
+  logic [BYP1_PTR_W:0]             byp1_cnt_q;
+  wire byp1_full  = (byp1_cnt_q == BYP1_FIFO_DEPTH[BYP1_PTR_W:0]);
+  wire byp1_empty = (byp1_cnt_q == '0);
+  assign byp1_wr_ready = !byp1_full;
+  assign byp1_rd_valid = !byp1_empty;
+  assign byp1_rd_data  = byp1_mem_q[byp1_rd_ptr_q];
+  wire byp1_push = byp1_wr_valid && byp1_wr_ready;
+  wire byp1_pop  = byp1_rd_valid && byp1_rd_ready;
+  wire byp1_soft_rst = ctrl_req_i && ctrl_we_i && sel_gemm && (ctrl_addr_i[7:0] == 8'h20) && ctrl_wdata_i[1];
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      byp1_wr_ptr_q <= '0;
+      byp1_rd_ptr_q <= '0;
+      byp1_cnt_q    <= '0;
+    end else if (byp1_soft_rst) begin
+      byp1_wr_ptr_q <= '0;
+      byp1_rd_ptr_q <= '0;
+      byp1_cnt_q    <= '0;
+    end else begin
+      if (byp1_push) begin
+        byp1_mem_q[byp1_wr_ptr_q] <= byp1_wr_data;
+        byp1_wr_ptr_q             <= byp1_wr_ptr_q + BYP1_PTR_W'(1);
+      end
+      if (byp1_pop) begin
+        byp1_rd_ptr_q <= byp1_rd_ptr_q + BYP1_PTR_W'(1);
+      end
+      unique case ({{byp1_push, byp1_pop}})
+        2'b10:   byp1_cnt_q <= byp1_cnt_q + (BYP1_PTR_W+1)'(1);
+        2'b01:   byp1_cnt_q <= byp1_cnt_q - (BYP1_PTR_W+1)'(1);
+        default: byp1_cnt_q <= byp1_cnt_q;
+      endcase
+    end
+  end
 
   assign gemm_c_gnt = byp2_active ? byp2_ready : tcdm_gemm_c_gnt;
 
@@ -214,7 +255,7 @@ module apex_hybrid_tile_top
     .hci_c_req_o(gemm_c_req), .hci_c_gnt_i(gemm_c_gnt), .hci_c_addr_o(gemm_c_addr), .hci_c_wdata_o(gemm_c_wdata),
     .scale_a_addr_o(gemm_scale_a_addr), .scale_a_rdata_i(gemm_scale_a_rdata),
     .scale_b_addr_o(gemm_scale_b_addr), .scale_b_rdata_i(gemm_scale_b_rdata),
-    .byp_rx_valid_i(byp1_valid), .byp_rx_ready_o(byp1_ready), .byp_rx_data_i(byp1_data), .byp_rx_active_o(byp1_active),
+    .byp_rx_valid_i(byp1_rd_valid), .byp_rx_ready_o(byp1_rd_ready), .byp_rx_data_i(byp1_rd_data), .byp_rx_active_o(byp1_active),
     .byp_tx_active_o(byp2_active), .perf_tcdm_reads_saved_o(gemm_perf_reads_saved)
   );
 
@@ -237,7 +278,7 @@ module apex_hybrid_tile_top
     .tcdm_tx_we_o(xdma_tx_we), .tcdm_tx_addr_o(xdma_tx_addr), .tcdm_tx_data_o(xdma_tx_data),
     .tcdm_rx_rdata_i(xdma_rx_rdata), .tcdm_rx_rvalid_i(xdma_rx_rvalid),
     .scale_tx_valid_o(scale_tx_valid), .scale_tx_addr_o(scale_tx_addr), .scale_tx_word_o(scale_tx_word),
-    .byp_tx_en_i(byp1_active), .byp_tx_ready_i(byp1_ready), .byp_tx_valid_o(byp1_valid), .byp_tx_data_o(byp1_data)
+    .byp_tx_en_i(byp1_active), .byp_tx_ready_i(byp1_wr_ready), .byp_tx_valid_o(byp1_wr_valid), .byp_tx_data_o(byp1_wr_data)
   );
 
   // 5. Standardized FU Socket #3: APEX-RVV-CC
