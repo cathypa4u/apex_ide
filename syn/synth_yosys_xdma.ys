@@ -1,13 +1,8 @@
-# Yosys CMOS Gate-Level Synthesis for Unified xDMA + v3 11-Fmt Decompressor Shell
+# Yosys CMOS Gate-Level Synthesis for v51 Unified xDMA + Fixed-Length Fast Decompressor Shell
 read_verilog -sv \
     rtl/generated/apex_hybrid_cfg_pkg.sv \
     rtl/common/apex_fifo_rf_1r1w.sv \
     rtl/decompressor/elastic_fifo.sv \
-    rtl/decompressor/blk_meta_delta_dec.sv \
-    rtl/decompressor/switchable_weight_canon_core.sv \
-    rtl/decompressor/decoder_cluster_top.sv \
-    rtl/decompressor/axi_dma_rr_fetcher.sv \
-    rtl/decompressor/axi_decoder_cluster_top.sv \
     rtl/apex_macro_reshuffler.sv \
     rtl/apex_mxfp11_decompressor.sv \
     rtl/apex_xdma_reshuffler_shell.sv

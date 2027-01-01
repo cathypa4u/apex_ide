@@ -41,7 +41,7 @@ module switchable_weight_canon_core #(
 
     // Stage 1 -> Stage 2 Pipeline Registers (wide data intentionally unreset)
     reg        s1_valid;
-    reg [5:0]  s1_dec_sym;
+    reg [5:0]  s1_sym_idx;
     reg [15:0] s1_raw16;
 
     // Purely registered request & lockstep-free ready_to_dec (REFILL_THRESH = 64)
@@ -49,11 +49,13 @@ module switchable_weight_canon_core #(
     assign ready_to_dec = 1'b1;
     assign tile_done    = !active && !s1_valid && !out_valid;
 
-    wire [10:0] lim    [0:9];
-    wire [5:0]  fcode6 [0:9];
-    wire [5:0]  fsym   [0:9];
-    wire [5:0]  symlut [0:33];
-    wire [7:0]  expmap [0:31];
+    wire [10:0] lim      [0:9];
+    wire [5:0]  fcode6   [0:9];
+    wire [5:0]  fsym     [0:9];
+    wire [5:0]  symlut   [0:33];
+    wire [33:0] zero_msk;
+    wire [33:0] esc_msk;
+    wire [7:0]  expmap   [0:31];
 
     genvar g;
     generate
@@ -63,7 +65,9 @@ module switchable_weight_canon_core #(
             assign fsym[g]   = cfg_fsyms_flat[g*6   +: 6];
         end
         for (g = 0; g < 34; g = g + 1) begin : gen_symlut
-            assign symlut[g] = cfg_symlut_flat[g*6 +: 6];
+            assign symlut[g]   = cfg_symlut_flat[g*6 +: 6];
+            assign zero_msk[g] = (cfg_symlut_flat[g*6 +: 6] == 6'd0);
+            assign esc_msk[g]  = (cfg_symlut_flat[g*6 +: 6] == ESCAPE_SYM);
         end
         for (g = 0; g < 32; g = g + 1) begin : gen_expmap
             assign expmap[g] = cfg_expmap_flat[g*8 +: 8];
@@ -71,60 +75,75 @@ module switchable_weight_canon_core #(
     endgenerate
 
     // -------------------------------------------------------------------------
-    // Stage 1: Canonical Huffman Prefix Match (6-bit code_diff) & 26b raw16 mux
+    // Stage 1: Parallel 10-way Huffman Compare + One-Hot Select (1 GHz)
     // -------------------------------------------------------------------------
     wire [9:0]  window     = bit_buf[95:86];
     wire [10:0] window_ext = {1'b0, window};
-    reg [3:0] huff_len;
-    reg [5:0] shifted_win6, sel_fcode6, sel_fsym;
 
-    always @(*) begin
-        if (window_ext < lim[0]) begin
-            huff_len = 4'd1;  shifted_win6 = {5'd0, window[9]};   sel_fcode6 = fcode6[0]; sel_fsym = fsym[0];
-        end else if (window_ext < lim[1]) begin
-            huff_len = 4'd2;  shifted_win6 = {4'd0, window[9:8]}; sel_fcode6 = fcode6[1]; sel_fsym = fsym[1];
-        end else if (window_ext < lim[2]) begin
-            huff_len = 4'd3;  shifted_win6 = {3'd0, window[9:7]}; sel_fcode6 = fcode6[2]; sel_fsym = fsym[2];
-        end else if (window_ext < lim[3]) begin
-            huff_len = 4'd4;  shifted_win6 = {2'd0, window[9:6]}; sel_fcode6 = fcode6[3]; sel_fsym = fsym[3];
-        end else if (window_ext < lim[4]) begin
-            huff_len = 4'd5;  shifted_win6 = {1'd0, window[9:5]}; sel_fcode6 = fcode6[4]; sel_fsym = fsym[4];
-        end else if (window_ext < lim[5]) begin
-            huff_len = 4'd6;  shifted_win6 = window[9:4];         sel_fcode6 = fcode6[5]; sel_fsym = fsym[5];
-        end else if (window_ext < lim[6]) begin
-            huff_len = 4'd7;  shifted_win6 = window[8:3];         sel_fcode6 = fcode6[6]; sel_fsym = fsym[6];
-        end else if (window_ext < lim[7]) begin
-            huff_len = 4'd8;  shifted_win6 = window[7:2];         sel_fcode6 = fcode6[7]; sel_fsym = fsym[7];
-        end else if (window_ext < lim[8]) begin
-            huff_len = 4'd9;  shifted_win6 = window[6:1];         sel_fcode6 = fcode6[8]; sel_fsym = fsym[8];
-        end else begin
-            huff_len = 4'd10; shifted_win6 = window[5:0];         sel_fcode6 = fcode6[9]; sel_fsym = fsym[9];
+    wire [8:0] lt_vec;
+    generate
+        for (g = 0; g < 9; g = g + 1) begin : gen_lt
+            assign lt_vec[g] = (window_ext < lim[g]);
         end
-    end
+    endgenerate
+
+    wire [9:0] len_oh;
+    assign len_oh[0] = lt_vec[0];
+    generate
+        for (g = 1; g < 9; g = g + 1) begin : gen_oh
+            assign len_oh[g] = lt_vec[g] & ~lt_vec[g-1];
+        end
+    endgenerate
+    assign len_oh[9] = ~lt_vec[8];
+
+    // Parallel one-hot AND-OR select (flat 1-level tree instead of 10-deep if/else)
+    wire [3:0] huff_len = ({4{len_oh[0]}} & 4'd1) | ({4{len_oh[1]}} & 4'd2)
+                        | ({4{len_oh[2]}} & 4'd3) | ({4{len_oh[3]}} & 4'd4)
+                        | ({4{len_oh[4]}} & 4'd5) | ({4{len_oh[5]}} & 4'd6)
+                        | ({4{len_oh[6]}} & 4'd7) | ({4{len_oh[7]}} & 4'd8)
+                        | ({4{len_oh[8]}} & 4'd9) | ({4{len_oh[9]}} & 4'd10);
+
+    wire [5:0] shifted_win6 = ({6{len_oh[0]}} & {5'd0, window[9]})
+                            | ({6{len_oh[1]}} & {4'd0, window[9:8]})
+                            | ({6{len_oh[2]}} & {3'd0, window[9:7]})
+                            | ({6{len_oh[3]}} & {2'd0, window[9:6]})
+                            | ({6{len_oh[4]}} & {1'd0, window[9:5]})
+                            | ({6{len_oh[5]}} & window[9:4])
+                            | ({6{len_oh[6]}} & window[8:3])
+                            | ({6{len_oh[7]}} & window[7:2])
+                            | ({6{len_oh[8]}} & window[6:1])
+                            | ({6{len_oh[9]}} & window[5:0]);
+
+    wire [5:0] sel_fcode6 = ({6{len_oh[0]}} & fcode6[0]) | ({6{len_oh[1]}} & fcode6[1])
+                          | ({6{len_oh[2]}} & fcode6[2]) | ({6{len_oh[3]}} & fcode6[3])
+                          | ({6{len_oh[4]}} & fcode6[4]) | ({6{len_oh[5]}} & fcode6[5])
+                          | ({6{len_oh[6]}} & fcode6[6]) | ({6{len_oh[7]}} & fcode6[7])
+                          | ({6{len_oh[8]}} & fcode6[8]) | ({6{len_oh[9]}} & fcode6[9]);
+
+    wire [5:0] sel_fsym   = ({6{len_oh[0]}} & fsym[0])   | ({6{len_oh[1]}} & fsym[1])
+                          | ({6{len_oh[2]}} & fsym[2])   | ({6{len_oh[3]}} & fsym[3])
+                          | ({6{len_oh[4]}} & fsym[4])   | ({6{len_oh[5]}} & fsym[5])
+                          | ({6{len_oh[6]}} & fsym[6])   | ({6{len_oh[7]}} & fsym[7])
+                          | ({6{len_oh[8]}} & fsym[8])   | ({6{len_oh[9]}} & fsym[9]);
 
     wire [5:0] code_diff6 = shifted_win6 - sel_fcode6;
     wire [5:0] sym_idx    = sel_fsym + code_diff6;
-    wire [5:0] dec_sym    = (sym_idx < 6'd34) ? symlut[sym_idx] : 6'd0;
 
-    // 26-bit mux directly extracting post-Huffman raw16 (replaces 96-bit barrel shift)
-    reg [15:0] raw16;
-    always @(*) begin
-        case (huff_len)
-            4'd1:    raw16 = bit_buf[94:79];
-            4'd2:    raw16 = bit_buf[93:78];
-            4'd3:    raw16 = bit_buf[92:77];
-            4'd4:    raw16 = bit_buf[91:76];
-            4'd5:    raw16 = bit_buf[90:75];
-            4'd6:    raw16 = bit_buf[89:74];
-            4'd7:    raw16 = bit_buf[88:73];
-            4'd8:    raw16 = bit_buf[87:72];
-            4'd9:    raw16 = bit_buf[86:71];
-            default: raw16 = bit_buf[85:70];
-        endcase
-    end
+    // 1-bit flags in Stage 1 (full 6-bit symlut[sym_idx] lookup moved to Stage 2!)
+    wire s1_is_zero = (sym_idx < 6'd34) ? zero_msk[sym_idx] : 1'b1;
+    wire s1_is_esc  = (sym_idx < 6'd34) ? esc_msk[sym_idx]  : 1'b0;
 
-    wire s1_is_zero = (dec_sym == 6'd0);
-    wire s1_is_esc  = (dec_sym == ESCAPE_SYM);
+    // One-hot 26-bit raw16 extraction directly off bit_buf (in parallel with sym_idx!)
+    wire [15:0] raw16 = ({16{len_oh[0]}} & bit_buf[94:79])
+                      | ({16{len_oh[1]}} & bit_buf[93:78])
+                      | ({16{len_oh[2]}} & bit_buf[92:77])
+                      | ({16{len_oh[3]}} & bit_buf[91:76])
+                      | ({16{len_oh[4]}} & bit_buf[90:75])
+                      | ({16{len_oh[5]}} & bit_buf[89:74])
+                      | ({16{len_oh[6]}} & bit_buf[88:73])
+                      | ({16{len_oh[7]}} & bit_buf[87:72])
+                      | ({16{len_oh[8]}} & bit_buf[86:71])
+                      | ({16{len_oh[9]}} & bit_buf[85:70]);
 
     reg [4:0] raw_consume;
     always @(*) begin
@@ -148,28 +167,22 @@ module switchable_weight_canon_core #(
     wire can_decode   = decode_en && active && (elems_rem > {ELEM_CNT_W{1'b0}}) && s1_ready && core_has_bit;
     wire do_refill    = in_valid && in_ready;
 
-    reg [95:0] next_buf;
-    reg [6:0]  next_cnt;
-    always @(*) begin
-        next_buf = bit_buf;
-        next_cnt = bit_cnt;
-        if (can_decode) begin
-            next_buf = next_buf << dec_len;
-            next_cnt = next_cnt - {2'd0, dec_len};
-        end
-        if (do_refill) begin
-            next_buf = next_buf | ({64'd0, in_word} << (7'd64 - next_cnt));
-            next_cnt = next_cnt + 7'd32;
-        end
-    end
+    // Parallel refill alignment (depends ONLY on registered bit_cnt, breaks double 96b shift!)
+    wire [95:0] refill_aligned  = do_refill ? ({64'd0, in_word} << (7'd64 - bit_cnt)) : 96'd0;
+    wire [95:0] buf_with_refill = bit_buf | refill_aligned;
+    wire [95:0] next_buf        = can_decode ? (buf_with_refill << dec_len) : buf_with_refill;
+    wire [6:0]  next_cnt        = bit_cnt
+                                - (can_decode ? {2'd0, dec_len} : 7'd0)
+                                + (do_refill  ? 7'd32           : 7'd0);
 
     // -------------------------------------------------------------------------
-    // Stage 2: Format-Specific Reconstruction (shared fmt_sel / bypass_mode)
+    // Stage 2: symlut Lookup + Format-Specific Reconstruction (off Stage-1 path)
     // -------------------------------------------------------------------------
-    wire        s2_is_zero  = (s1_dec_sym == 6'd0);
-    wire        s2_is_esc   = (s1_dec_sym == ESCAPE_SYM);
-    wire [4:0]  s2_pref5    = s1_dec_sym[4:0] - 5'd1;
-    wire [7:0]  s2_bf16_e   = (s1_dec_sym >= 6'd1 && s1_dec_sym <= 6'd32) ? expmap[s2_pref5] : 8'd0;
+    wire [5:0]  s2_dec_sym  = (s1_sym_idx < 6'd34) ? symlut[s1_sym_idx] : 6'd0;
+    wire        s2_is_zero  = (s2_dec_sym == 6'd0);
+    wire        s2_is_esc   = (s2_dec_sym == ESCAPE_SYM);
+    wire [4:0]  s2_pref5    = s2_dec_sym[4:0] - 5'd1;
+    wire [7:0]  s2_bf16_e   = (s2_dec_sym >= 6'd1 && s2_dec_sym <= 6'd32) ? expmap[s2_pref5] : 8'd0;
     wire [7:0]  s2_zpi8_mag = {1'b0, s2_pref5, s1_raw16[14:13]};
     wire [7:0]  s2_zpi8_sd  = s1_raw16[15] ? (~s2_zpi8_mag + 8'd1) : s2_zpi8_mag;
 
@@ -177,7 +190,7 @@ module switchable_weight_canon_core #(
     always @(*) begin
         case (fmt_sel)
             4'd0, 4'd6: begin
-                s2_recon_elem  = {12'd0, s1_dec_sym[3:0]};
+                s2_recon_elem  = {12'd0, s2_dec_sym[3:0]};
                 s2_bypass_elem = {12'd0, s1_raw16[15:12]};
             end
             4'd1, 4'd2: begin
@@ -249,7 +262,7 @@ module switchable_weight_canon_core #(
                 if (s2_ready && s1_valid)
                     out_elem <= s2_dec_elem;
                 if (can_decode) begin
-                    s1_dec_sym <= dec_sym;
+                    s1_sym_idx <= sym_idx;
                     s1_raw16   <= bypass_mode ? bit_buf[95:80] : raw16;
                 end
             end

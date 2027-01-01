@@ -20,12 +20,6 @@ TILE_RTL := \
 	rtl/gemm/apex_gemm_dpe_tile_wrapper.sv \
 	rtl/common/apex_fifo_rf_1r1w.sv \
 	rtl/decompressor/elastic_fifo.sv \
-	rtl/decompressor/blk_meta_delta_dec.sv \
-	rtl/decompressor/switchable_weight_canon_core.sv \
-	rtl/decompressor/decoder_cluster_top.sv \
-	rtl/decompressor/axi_dma_rr_fetcher.sv \
-	rtl/decompressor/axi_decoder_cluster_top.sv \
-	rtl/decompressor/scalable_axi_decoder_array_top.sv \
 	rtl/apex_mxfp11_decompressor.sv \
 	rtl/apex_macro_reshuffler.sv \
 	rtl/apex_xdma_axi4_burst_mover.sv \
@@ -242,7 +236,7 @@ sim-cvxif-v39: gen-cfg
 	./obj_dir_cvxif_v39/Vapex_cvxif_spatz_adapter
 
 sim-gemm-dpe: gen-cfg
-	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-LATCH \
 		--top-module apex_gemm_dpe_array --Mdir obj_dir_dpe_v38 \
 		rtl/generated/apex_hybrid_cfg_pkg.sv rtl/gemm/apex_gemm_pkg.sv rtl/gemm/apex_blk_dpe_unit.sv rtl/gemm/apex_gemm_dpe_array.sv \
 		bench/gemm/tb_gemm_dpe_array.cpp
@@ -264,10 +258,7 @@ sim-xdma-axi4: gen-cfg
 	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-LATCH -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT \
 		--top-module apex_xdma_reshuffler_shell --Mdir obj_dir_xdma_axi4 \
 		rtl/generated/apex_hybrid_cfg_pkg.sv rtl/decompressor/generated_ip_pkg.sv \
-		rtl/common/apex_fifo_rf_1r1w.sv rtl/decompressor/elastic_fifo.sv rtl/decompressor/blk_meta_delta_dec.sv \
-		rtl/decompressor/switchable_weight_canon_core.sv rtl/decompressor/decoder_cluster_top.sv \
-		rtl/decompressor/axi_dma_rr_fetcher.sv rtl/decompressor/axi_decoder_cluster_top.sv \
-		rtl/decompressor/scalable_axi_decoder_array_top.sv rtl/apex_mxfp11_decompressor.sv \
+		rtl/common/apex_fifo_rf_1r1w.sv rtl/decompressor/elastic_fifo.sv rtl/apex_mxfp11_decompressor.sv \
 		rtl/apex_macro_reshuffler.sv rtl/apex_xdma_axi4_burst_mover.sv rtl/apex_xdma_reshuffler_shell.sv \
 		bench/xdma/tb_xdma_axi4_mover.cpp
 	./obj_dir_xdma_axi4/Vapex_xdma_reshuffler_shell

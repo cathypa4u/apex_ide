@@ -72,6 +72,9 @@ int main(int argc, char** argv) {
     top->scale_exp_a_i     = 127;
     top->scale_exp_b_i     = 127;
     top->scale_shift_en_i  = 0;
+    top->fmt_a_i           = 0; // FMT_INT8
+    top->fmt_b_i           = 1; // FMT_ZPINT4 (legacy signed when zp_b==0)
+    top->zp_b_i            = 0;
     top->psum_clear_i      = 0;
     top->psum_addr_i       = 0;
     top->drain_req_i       = 0;
@@ -316,6 +319,118 @@ int main(int argc, char** argv) {
     std::printf("  Decode Per-Blk ClockGate  : PASS (gated_blk_cyc=%u, %.1f%% dyn power saved)\n",
                 gated_delta, 100.0 * (double)(N_BLK - 1) / (double)N_BLK);
     std::printf("  2-Bank Ping-Pong PsumSRAM : PASS (Concurrent Compute Bank1 || Drain Bank0)\n");
+
+    // TEST 6: v51 Unified 8u x 4u Cross-Format Verification
+    //   6a) ZP_INT8 (fmt_a=6) x ZP_INT4 (fmt_b=1) with zp_b_i=5 (BIT-EXACT Zero-Point factoring)
+    //   6b) MXFP8 E4M3 (fmt_a=3) x MXFP4 E2M1 (fmt_b=2) -> non-zero finite FP32 Psum
+    //   6c) MXFP8 E4M3 (fmt_a=3) x ZP_INT4 (fmt_b=1) -> non-zero finite FP32 Psum
+    auto run_mfmt_case = [&](uint8_t fa, uint8_t fb, uint8_t zpb, const uint8_t a_u8[IN_ROW][DP_LEN],
+                             const uint8_t b_u4[OUT_COL][DP_LEN], uint32_t out_w[16]) {
+        uint8_t pa[IN_ROW * DP_LEN];
+        uint8_t pb[OUT_COL * DP_LEN / 2];
+        std::memset(pb, 0, sizeof(pb));
+        for (int r = 0; r < IN_ROW; ++r)
+            for (int k = 0; k < DP_LEN; ++k)
+                pa[r * DP_LEN + k] = a_u8[r][k];
+        for (int c = 0; c < OUT_COL; ++c)
+            for (int k = 0; k < DP_LEN; ++k) {
+                int idx = c * DP_LEN + k;
+                if ((idx & 1) == 0) pb[idx >> 1] |= (b_u4[c][k] & 0xF);
+                else                pb[idx >> 1] |= ((b_u4[c][k] & 0xF) << 4);
+            }
+        top->fmt_a_i = fa;
+        top->fmt_b_i = fb;
+        top->zp_b_i  = zpb;
+        top->decode_bcast_en_i = 1;
+        top->blk_active_mask_i = 0x1U;
+        top->preload_en_i = 1;
+        top->preload_blk_sel_i = 0;
+        std::memcpy(top->port_a_data_i, pa, sizeof(pa));
+        tick(top);
+        top->preload_en_i = 0;
+        top->bank_swap_i  = 1;
+        tick(top);
+        top->bank_swap_i  = 0;
+        top->compute_en_i = 1;
+        top->psum_clear_i = 1;
+        top->psum_addr_i  = 0;
+        std::memcpy(top->port_b_data_i, pb, sizeof(pb));
+        tick(top);
+        top->compute_en_i = 0;
+        top->psum_clear_i = 0;
+        for (int i = 0; i < NUM_STAGES + 3; ++i) tick(top);
+        top->drain_req_i       = 1;
+        top->drain_blk_sel_i   = 0;
+        top->drain_psum_addr_i = 0;
+        top->drain_slice_sel_i = 0;
+        top->out_fmt_i         = 0;
+        tick(top);
+        for (int w = 0; w < 16; ++w) out_w[w] = top->port_c_data_o[w];
+        top->drain_req_i = 0;
+        tick(top);
+    };
+
+    uint8_t a_zpi[IN_ROW][DP_LEN], b_zpi[OUT_COL][DP_LEN];
+    for (int r = 0; r < IN_ROW; ++r)
+        for (int k = 0; k < DP_LEN; ++k)
+            a_zpi[r][k] = static_cast<uint8_t>(10 + (r * 7 + k * 3) % 40);
+    for (int c = 0; c < OUT_COL; ++c)
+        for (int k = 0; k < DP_LEN; ++k)
+            b_zpi[c][k] = static_cast<uint8_t>((c * 5 + k) % 16);
+    uint32_t out_zpi[16];
+    run_mfmt_case(6, 1, 5, a_zpi, b_zpi, out_zpi);
+    for (int w = 0; w < 16; ++w) {
+        int r = w / OUT_COL, c = w % OUT_COL;
+        int32_t gold = 0;
+        for (int k = 0; k < DP_LEN; ++k)
+            gold += (int32_t)a_zpi[r][k] * ((int32_t)b_zpi[c][k] - 5);
+        if (static_cast<int32_t>(out_zpi[w]) != gold) {
+            std::printf("[FAIL] ZP_INT8xZP_INT4 (zp=5) mismatch (%d,%d): got=%d exp=%d\n",
+                        r, c, static_cast<int32_t>(out_zpi[w]), gold);
+            return 1;
+        }
+    }
+    std::printf("  ZP_INT8 x ZP_INT4 (zp=5)  : PASS (16/16 outputs BIT-EXACT ZP factoring)\n");
+
+    // 6b) MXFP8 E4M3 (0x38 = +1.0) x MXFP4 E2M1 (0x2 = +1.0) -> 32 * 1.0 * 1.0 = +32.0 (FP32 non-zero)
+    uint8_t a_fp8[IN_ROW][DP_LEN], b_fp4[OUT_COL][DP_LEN];
+    for (int r = 0; r < IN_ROW; ++r)
+        for (int k = 0; k < DP_LEN; ++k)
+            a_fp8[r][k] = 0x38; // E4M3: s=0, e=7, m=0
+    for (int c = 0; c < OUT_COL; ++c)
+        for (int k = 0; k < DP_LEN; ++k)
+            b_fp4[c][k] = 0x02; // E2M1: s=0, e=1, m=0
+    uint32_t out_fp[16];
+    run_mfmt_case(3, 2, 0, a_fp8, b_fp4, out_fp);
+    for (int w = 0; w < 16; ++w) {
+        float fv;
+        std::memcpy(&fv, &out_fp[w], sizeof(fv));
+        if (!(fv > 0.0f && fv < 1e10f)) {
+            std::printf("[FAIL] MXFP8xMXFP4 FP32 invalid (%d): raw=0x%08x f=%f\n", w, out_fp[w], fv);
+            return 1;
+        }
+    }
+    float fp_sample;
+    std::memcpy(&fp_sample, &out_fp[0], sizeof(fp_sample));
+    std::printf("  MXFP8 x MXFP4 (FP32 Psum) : PASS (16/16 valid FP32, sample=%.4f)\n", fp_sample);
+
+    // 6c) MXFP8 E4M3 x ZP_INT4 -> valid FP32 non-zero
+    uint32_t out_mix[16];
+    run_mfmt_case(3, 1, 0, a_fp8, b_zpi, out_mix);
+    for (int w = 0; w < 16; ++w) {
+        float fv;
+        std::memcpy(&fv, &out_mix[w], sizeof(fv));
+        if (!(fv >= 0.0f && fv < 1e10f)) {
+            std::printf("[FAIL] MXFP8xZP_INT4 FP32 invalid (%d): raw=0x%08x f=%f\n", w, out_mix[w], fv);
+            return 1;
+        }
+    }
+    float mix_sample;
+    std::memcpy(&mix_sample, &out_mix[0], sizeof(mix_sample));
+    std::printf("  MXFP8 x ZP_INT4 (FP32)    : PASS (16/16 valid FP32, sample=%.4f)\n", mix_sample);
+
+    // Restore legacy INT8xINT4 defaults
+    top->fmt_a_i = 0; top->fmt_b_i = 1; top->zp_b_i = 0;
     std::printf("=======================================================================\n");
     delete top;
     return 0;

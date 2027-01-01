@@ -61,17 +61,25 @@ module decoder_cluster_top #(
     end
 
     reg [109:0] cfg_limits_flat;
-    reg [99:0]  cfg_fcodes_flat;
+    reg [59:0]  cfg_fcodes6_flat; // Only lower 6b/entry used (code_diff < 34) -> saves 40 FFs!
     reg [59:0]  cfg_fsyms_flat;
     reg [203:0] cfg_symlut_flat;
     reg [255:0] cfg_expmap_flat;
+
+    wire [99:0] cfg_fcodes_pad;
+    genvar gf;
+    generate
+        for (gf = 0; gf < 10; gf = gf + 1) begin : gen_fcode_pad
+            assign cfg_fcodes_pad[gf*10 +: 10] = {4'd0, cfg_fcodes6_flat[gf*6 +: 6]};
+        end
+    endgenerate
 
     always @(posedge clk) begin
         if (cfg_we) begin
             if (cfg_waddr < 7'd10)
                 cfg_limits_flat[cfg_waddr*11 +: 11] <= cfg_wdata[10:0];
             else if (cfg_waddr < 7'd20)
-                cfg_fcodes_flat[(cfg_waddr - 7'd10)*10 +: 10] <= cfg_wdata[9:0];
+                cfg_fcodes6_flat[(cfg_waddr - 7'd10)*6 +: 6] <= cfg_wdata[5:0];
             else if (cfg_waddr < 7'd30)
                 cfg_fsyms_flat[(cfg_waddr - 7'd20)*6 +: 6] <= cfg_wdata[5:0];
             else if (cfg_waddr < 7'd64)
@@ -101,7 +109,7 @@ module decoder_cluster_top #(
                 .ELEM_CNT_W       ( ELEM_CNT_W       )
             ) u_core (
                 .clk(clk), .rst_n(rst_n),
-                .cfg_limits_flat(cfg_limits_flat), .cfg_fcodes_flat(cfg_fcodes_flat),
+                .cfg_limits_flat(cfg_limits_flat), .cfg_fcodes_flat(cfg_fcodes_pad),
                 .cfg_fsyms_flat(cfg_fsyms_flat), .cfg_symlut_flat(cfg_symlut_flat),
                 .cfg_expmap_flat(cfg_expmap_flat),
                 .tile_start(tile_start), .fmt_sel(fmt_r), .bypass_mode(bypass_r),

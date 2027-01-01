@@ -59,15 +59,32 @@ module axi_dma_rr_fetcher #(
         end
     end
 
+    // 5-stage parallel Hillis-Steele prefix sum (cuts 32 serial adds -> 5 levels!)
+    reg [5:0] ps0 [0:CLUSTER_WAYS-1];
+    reg [5:0] ps1 [0:CLUSTER_WAYS-1];
+    reg [5:0] ps2 [0:CLUSTER_WAYS-1];
+    reg [5:0] ps3 [0:CLUSTER_WAYS-1];
+    reg [5:0] ps4 [0:CLUSTER_WAYS-1];
+    reg [5:0] ps5 [0:CLUSTER_WAYS-1];
     reg [5:0] rank_rot [0:CLUSTER_WAYS-1];
     reg [5:0] n_req;
 
     always @(*) begin
-        n_req = 6'd0;
-        for (i = 0; i < CLUSTER_WAYS; i = i + 1) begin
-            rank_rot[i] = n_req;
-            n_req       = n_req + {5'd0, req_rot[i]};
-        end
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps0[i] = {5'd0, req_rot[i]};
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps1[i] = (i >= 1)  ? (ps0[i] + ps0[i-1])  : ps0[i];
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps2[i] = (i >= 2)  ? (ps1[i] + ps1[i-2])  : ps1[i];
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps3[i] = (i >= 4)  ? (ps2[i] + ps2[i-4])  : ps2[i];
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps4[i] = (i >= 8)  ? (ps3[i] + ps3[i-8])  : ps3[i];
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            ps5[i] = (i >= 16) ? (ps4[i] + ps4[i-16]) : ps4[i];
+        for (i = 0; i < CLUSTER_WAYS; i = i + 1)
+            rank_rot[i] = (i == 0) ? 6'd0 : ps5[i-1];
+        n_req = ps5[CLUSTER_WAYS-1];
     end
 
     wire [5:0] needed_words = (n_req > WPB_6) ? WPB_6 : n_req;
@@ -87,15 +104,31 @@ module axi_dma_rr_fetcher #(
 
     reg [CLUSTER_WAYS-1:0] grant_rot;
     reg [SLOT_W-1:0]       slot_rot [0:CLUSTER_WAYS-1];
-    reg [WAY_W-1:0]        last_rot_idx;
+    wire [5:0]             n_grant_6 = {{(6-GRANT_W){1'b0}}, n_grant};
+    // Exact highest granted index: last_rot_idx = index where req_rot[i] && rank_rot[i] == n_grant - 1
+    // (pure one-hot OR tree -> replaces 32-stage serial priority chain!)
+    wire [5:0]             last_rank_target = n_grant_6 - 6'd1;
+    wire [CLUSTER_WAYS-1:0] last_hit_mask;
+    wire [WAY_W-1:0]        last_rot_idx;
+    genvar gw, gb;
+    generate
+        for (gw = 0; gw < CLUSTER_WAYS; gw = gw + 1) begin : gen_last_hit
+            assign last_hit_mask[gw] = req_rot[gw] && (rank_rot[gw] == last_rank_target);
+        end
+        for (gb = 0; gb < WAY_W; gb = gb + 1) begin : gen_last_idx_bit
+            wire [CLUSTER_WAYS-1:0] bit_terms;
+            for (gw = 0; gw < CLUSTER_WAYS; gw = gw + 1) begin : gen_idx_bit
+                assign bit_terms[gw] = ((gw & (1 << gb)) != 0) ? last_hit_mask[gw] : 1'b0;
+            end
+            assign last_rot_idx[gb] = |bit_terms;
+        end
+    endgenerate
 
     always @(*) begin
-        last_rot_idx = {WAY_W{1'b0}};
         for (i = 0; i < CLUSTER_WAYS; i = i + 1) begin
-            if (req_rot[i] && (rank_rot[i] < {{(6-GRANT_W){1'b0}}, n_grant})) begin
+            if (req_rot[i] && (rank_rot[i] < n_grant_6)) begin
                 grant_rot[i] = 1'b1;
                 slot_rot[i]  = rank_rot[i][SLOT_W-1:0];
-                last_rot_idx = i[WAY_W-1:0];
             end else begin
                 grant_rot[i] = 1'b0;
                 slot_rot[i]  = {SLOT_W{1'b0}};

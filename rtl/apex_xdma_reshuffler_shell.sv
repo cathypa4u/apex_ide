@@ -102,6 +102,8 @@ module apex_xdma_reshuffler_shell
   output logic                evt_done_irq_o,
   output logic                fifo_space_o,
   output logic                byp_gemm_en_o,
+  output logic                byp_wide_valid_o,
+  output logic [1023:0]       byp_wide_data_o,
   input  logic [3:0]          evt_irq_vec_i
 );
 
@@ -310,13 +312,15 @@ module apex_xdma_reshuffler_shell
   // Stage 1: Built-in 11-Format Inline MXFP Decompressor (v2.1 AXI Cluster)
   logic              dec_out_valid, dec_in_ready, macro_in_ready;
   logic [TCDM_W-1:0] dec_out_data;
+  logic              dec_byp_out_valid;
+  logic [1023:0]     dec_byp_out_data;
   logic              dec_scale_valid;
   logic [31:0]       dec_scale_word;
 
   generate
     if (DEC_EN) begin : gen_xdma_dec
       apex_mxfp11_decompressor #(
-        .IN_W(L2_W), .OUT_W(TCDM_W), .NUM_WAYS(APEX_XDMA_DEC_WAYS)
+        .IN_W(L2_W), .OUT_W(TCDM_W), .BYP_W(1024), .NUM_WAYS(APEX_XDMA_DEC_WAYS)
       ) u_mxfp11_dec (
         .clk_i            ( clk_i                                           ),
         .rst_ni           ( rst_ni                                          ),
@@ -330,6 +334,9 @@ module apex_xdma_reshuffler_shell
         .out_valid_o      ( dec_out_valid                                   ),
         .out_ready_i      ( macro_in_ready                                  ),
         .out_data_o       ( dec_out_data                                    ),
+        .byp_out_valid_o  ( dec_byp_out_valid                               ),
+        .byp_out_ready_i  ( 1'b1                                            ),
+        .byp_out_data_o   ( dec_byp_out_data                                ),
         .scale_valid_o    ( dec_scale_valid                                 ),
         .scale_word_o     ( dec_scale_word                                  ),
         .perf_in_beats_o  ( perf_in_beats                                   ),
@@ -355,11 +362,16 @@ module apex_xdma_reshuffler_shell
       end
       assign dec_scale_valid = 1'b0;
       assign dec_scale_word  = 32'd0;
+      assign dec_byp_out_valid = 1'b0;
+      assign dec_byp_out_data  = 1024'd0;
       assign perf_in_beats   = 32'd0;
       assign perf_dec_beats  = 32'd0;
       assign meta_in_ready   = 1'b0;
     end
   endgenerate
+
+  assign byp_wide_valid_o = dec_byp_out_valid && is_l2_to_l1;
+  assign byp_wide_data_o  = dec_byp_out_data;
 
   // Stage 2: Dedicated Macro Reshuffler (Config-Driven)
   logic              macro_out_valid;

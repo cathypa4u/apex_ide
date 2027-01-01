@@ -1,6 +1,13 @@
-# APEX-LLM Hybrid Tile Architecture & Requirements Specification (v47.0)
+# APEX-LLM Hybrid Tile Architecture & Requirements Specification (v51.0)
 
-> **Document Purpose:** Production-grade Hardware/Software Co-Design Requirements & Architecture Specification for the **APEX-MAGIA-SNAX** Hybrid NPU Tile (`16.38 TOPS/Tile @ 1 GHz`, scalable to `2×2` / `N×N` Mesh). Designed as a complete, self-contained blueprint enabling full reproduction of RTL, MLIR compiler, firmware, verification, and synthesis flows.
+> **Document Purpose:** Production-grade Hardware/Software Co-Design Requirements & Architecture Specification for the **APEX-MAGIA-SNAX v51** Hybrid NPU Tile (`16×(4,32,8)` = **`32.77 TOPS/Tile @ 1 GHz`**, scalable to **`2×2` Pod = `131.07 TOPS / 256 GB/s`** and `4×4` HBM3E = `524.29 TOPS / 1,024 GB/s`).
+
+> **v51 Finalized Upgrades (Verified):**
+> 1. **GEMM Scale-Up `16×(4,32,8)`:** `32.77 TOPS` (`16,384 MAC/c`), `A=1024b` (`2×512b` SB), `B=1024b` (`2×512b` SB), `C=512b` (`1×512b` SB), `VPU/RVV-CC=1024b` (`2×512b` SB), `xDMA=512b` (`1×512b` SB), `ACT_STAT_CYC=16`, `PsumSRAM=32 KiB` — keeps the existing `8×512b` Superbank (`4,096 b/cyc = 512 GB/s`) topology unchanged.
+> 2. **Unified `8u × 4u` Sign-Magnitude Mantissa/INT DPE (`rtl/gemm/apex_blk_dpe_unit.sv`):** Full cross-format support (`MXFP4/6/8`, `ZP_INT4/6/8`, `BF16`, signed `INT8×INT4`), 2-level hierarchical micro-exponent alignment (`19b → 21b`) with 3-level balanced max/adder trees, Zero-Point factoring, operand isolation, and dual INT32/FP32 Psum accumulation. **Yosys `1×32×1`: `46.32 kGE` (`31,443` cells, `-7.1%` vs serial loop), techmap `LTP=174`** (recommended physical 1 GHz follow-up: split S1 into `S1a: mul+gmax` / `S1b: align+add`).
+> 3. **Fixed-Length Fast Decompressor (`rtl/apex_mxfp11_decompressor.sv`, Zero-Huffman):** 3:4 Fixed Gearbox (`Dense 4b/6b/8b`, `4b 3b-Palette`, `6b→8b 0-cycle Up-Cast`, `8b/BF16 Block-Exp Index`) + double-beat `1024b` Bypass #1 packer. **Yosys `52.50 kGE` (vs `306.4 kGE` 32w Huffman, `-82.9%`), `LTP=21` (vs `103–128`, `-80%+`).**
+> 4. **Coherence Check (`16×(4,32,8)` vs `>64 GB/s` Decompressor Output):** `16×(4,32,8)` Port B is **`1024b = 128 GB/s`**, while Fixed-Fast outputs **`85.3 GB/s`** (3:4 gearbox @ `64 GB/s` L2 in) over **Bypass #1 (`1024b = 128 GB/s`)**. Because `85.3 GB/s < 128 GB/s`, the DPE is **never over-subscribed** on Port B (`66.6%` B-port occupancy in 4b `3b-Palette`, zero internal compute bottleneck for Decode; Prefill has **`0.512 TOPS/(GB/s)`** compute headroom).
+> 5. **Verified 1-Tile Dual-CV32E40X Regressions (`16×(4,32,8)`):** `sw-full-layer` Prefill **993 cyc (96.7% GEMM / 97.3% Busy)** / Decode **797 cyc (96.1% GEMM / 96.9% Busy)**; `sw-onnx-mlir-e2e` Naive **988** → Opt Prefill **877 cyc (1.13×, 93.4% GEMM)** / Decode **652 cyc (1.52×, 93.0% GEMM)**; `sw-mlir-layer` Naive **828** → Opt **812 cyc (93.3% GEMM)**; `sw-prod-pic-e2e` L0 **885** / L1 **890** / KV **92 cyc**.
 
 ---
 
@@ -9,8 +16,8 @@
 ### 1.1 Target Workload & Quantitative Requirements
 * **Target Workloads:** Transformer LLM Prefill (`M=64+`), Decode (`M=1..8` Continuous Batching), PagedAttention (up to 128K+ context), Mixture-of-Experts (MoE Top-K), and Unstructured Sparse Attention / SpMM.
 * **Throughput & Utilization Targets:**
-  * Single Tile Peak Compute: **16.38 TOPS (INT8/MXFP8)** / **32.77 TOPS (MXFP4/ZP-INT4)** @ **1.0 GHz** (3nm–5nm timing-closed).
-  * 2×2 Multi-Tile Mesh: **65.54 TOPS** aggregate with 4 MB distributed L1 TCDM and $O(\log N)$ **FractalSync** hardware barrier.
+  * Single Tile Peak Compute: **32.77 TOPS (W4A8 / MXFP4 @ 1.0 GHz)** (`16×(4,32,8)`).
+  * 2×2 Multi-Tile Pod: **131.07 TOPS** aggregate with 4 MB distributed L1 TCDM and $O(\log N)$ **FractalSync** hardware barrier.
   * Sustained Tile Busy Rate: **> 95%** (Prefill 96.7%, Decode 97.5% measured on Real Dual-CV32E40X RTL).
   * Control Bus Overhead: **> 98% reduction** in CV32 MMIO writes via 1-Write Ring Doorbell (`APEX-CMD`).
 * **Production Accuracy Targets (Datacenter Lossless-Equivalent):**
@@ -21,7 +28,7 @@
 
 ---
 
-## 2. System & Top-Level Tile Microarchitecture (v49)
+## 2. System & Top-Level Tile Microarchitecture (v51)
 
 ### 2.1 4-Tile (2×2 Mesh) Full-System Architecture (`rtl/mesh/apex_multitile_mesh_top.sv`)
 

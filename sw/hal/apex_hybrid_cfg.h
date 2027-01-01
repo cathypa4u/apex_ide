@@ -1,4 +1,4 @@
-// AUTO-GENERATED from arch_spec.yaml (apex_tile_16tops_dpe_8x4x32x8 v48.0.0) — DO NOT EDIT
+// AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
 #ifndef APEX_HYBRID_CFG_H
 #define APEX_HYBRID_CFG_H
 
@@ -30,16 +30,17 @@
 
 // v26 Configurable Block-DPE Geometry: N x (IN_ROW, DP_LEN, OUT_COL)
 #define APEX_GEMM_DPE_EN           (1U)
-#define APEX_GEMM_DPE_BLOCKS       (8U)
+#define APEX_GEMM_DPE_BLOCKS       (16U)
 #define APEX_GEMM_DPE_IN_ROW       (4U)
 #define APEX_GEMM_DPE_DP_LEN       (32U)
 #define APEX_GEMM_DPE_OUT_COL      (8U)
 #define APEX_GEMM_DPE_ACT_BITS     (8U)
 #define APEX_GEMM_DPE_WGT_BITS     (4U)
-#define APEX_GEMM_ACT_STAT_CYC     (8U)
+#define APEX_GEMM_ACT_STAT_CYC     (16U)
 #define APEX_GEMM_SYSTOLIC_GRP     (4U)
 #define APEX_GEMM_DECODE_BCAST_EN  (1U)
-#define APEX_GEMM_PSUM_SRAM_KB     (8U)
+#define APEX_GEMM_PSUM_SRAM_KB     (32U)
+#define APEX_GEMM_UNIFIED_MXFP_DPE (1U)
 
 #define APEX_SPATZ_DLEN            (1024U)
 #define APEX_SPATZ_LANES           (32U)
@@ -55,6 +56,7 @@
 #define APEX_XDMA_DEC_CLUSTERS     (1U)
 #define APEX_XDMA_DEC_WAYS         (32U)
 #define APEX_XDMA_DEC_EN           (1U)
+#define APEX_XDMA_DEC_FIXED_FAST   (1U)
 #define APEX_XDMA_MACRO_EN         (1U)
 #define APEX_XDMA_PIPE_STAGE_RECON (1U)
 #define APEX_XDMA_DUAL_CH_EN       (1U)

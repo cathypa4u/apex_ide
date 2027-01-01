@@ -180,8 +180,9 @@ module apex_hybrid_tile_top
   localparam int unsigned BYP1_FIFO_DEPTH = 64;
   wire byp1_soft_rst = ctrl_req_i && ctrl_we_i && sel_gemm && (ctrl_addr_i[7:0] == 8'h20) && ctrl_wdata_i[1];
   apex_fifo_rf_1r1w #(
-    .DATA_W ( APEX_GEMM_HCI_B_BITS ),
-    .DEPTH  ( BYP1_FIFO_DEPTH      )
+    .DATA_W  ( APEX_GEMM_HCI_B_BITS ),
+    .DEPTH   ( BYP1_FIFO_DEPTH      ),
+    .SYNC_RD ( 1'b1                 )
   ) u_byp1_fifo (
     .clk_i      ( clk_i         ),
     .rst_ni     ( rst_ni        ),

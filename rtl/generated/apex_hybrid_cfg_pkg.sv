@@ -1,4 +1,4 @@
-// AUTO-GENERATED from arch_spec.yaml (apex_tile_16tops_dpe_8x4x32x8 v48.0.0) — DO NOT EDIT
+// AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
 
   // System & Mesh
@@ -43,16 +43,17 @@ package apex_hybrid_cfg_pkg;
 
   // v26 Configurable N x (R, K_blk, C) Activation-Stationary Systolic Block-DPE
   localparam bit          APEX_GEMM_DPE_EN           = 1'b1;
-  localparam int unsigned APEX_GEMM_DPE_BLOCKS       = 8;
+  localparam int unsigned APEX_GEMM_DPE_BLOCKS       = 16;
   localparam int unsigned APEX_GEMM_DPE_IN_ROW       = 4;
   localparam int unsigned APEX_GEMM_DPE_DP_LEN       = 32;
   localparam int unsigned APEX_GEMM_DPE_OUT_COL      = 8;
   localparam int unsigned APEX_GEMM_DPE_ACT_BITS     = 8;
   localparam int unsigned APEX_GEMM_DPE_WGT_BITS     = 4;
-  localparam int unsigned APEX_GEMM_ACT_STAT_CYC     = 8;
+  localparam int unsigned APEX_GEMM_ACT_STAT_CYC     = 16;
   localparam int unsigned APEX_GEMM_SYSTOLIC_GRP     = 4;
   localparam bit          APEX_GEMM_DECODE_BCAST_EN  = 1'b1;
-  localparam int unsigned APEX_GEMM_PSUM_SRAM_KB     = 8;
+  localparam int unsigned APEX_GEMM_PSUM_SRAM_KB     = 32;
+  localparam bit          APEX_GEMM_UNIFIED_MXFP_DPE = 1'b1;
 
   // Spatz-32 VPU + APEX-VPU + 4-Bank Resident LUT-SFU
   localparam int unsigned APEX_SPATZ_VLEN            = 1024;
@@ -71,13 +72,14 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_MACRO_TRANSPOSE_BEATS = 4;
   localparam int unsigned APEX_MICRO_SLICE_BITS      = 512;
 
-  // SNAX xDMA + Scalable 11-Format AXI-Stream Decompressor
+  // SNAX xDMA + v51 Fixed-Length Fast Decompressor (3:4 Gearbox + Bypass #1 1024b)
   localparam int unsigned APEX_XDMA_MMIO_BASE        = 32'h00102000;
   localparam int unsigned APEX_XDMA_L2_BITS          = 512;
   localparam int unsigned APEX_XDMA_TCDM_BITS        = 512;
   localparam int unsigned APEX_XDMA_DEC_CLUSTERS     = 1;
   localparam int unsigned APEX_XDMA_DEC_WAYS         = 32;
   localparam bit          APEX_XDMA_DEC_EN           = 1'b1;
+  localparam bit          APEX_XDMA_DEC_FIXED_FAST   = 1'b1;
   localparam bit          APEX_XDMA_MACRO_EN         = 1'b1;
   localparam bit          APEX_XDMA_SPLIT_SCALE_EN   = 1'b1;
   localparam bit          APEX_XDMA_PIPE_STAGE_RECON = 1'b1;

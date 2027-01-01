@@ -1,13 +1,13 @@
 # =============================================================================
-# APEX-LLM v26 Config-Driven SSOT Preset: 8 x (4, 32, 8) Systolic Block-DPE
-#   - Configurable Geometry: N=8 blocks x (in_row=4, dp_len=32, out_col=8)
+# APEX-LLM v51 Config-Driven SSOT Preset: 16 x (4, 32, 8) Unified Mantissa/INT DPE
+#   - Configurable Geometry: N=16 blocks x (in_row=4, dp_len=32, out_col=8)
 #   - Auto-Derived TCDM Ports: A=1024b (4*32*8b), B=1024b (8*32*4b), C=512b
-#   - Zero TCDM BW Increase -> 16.38 TOPS (W4A8 @ 1 GHz), 1:1 MXFP32 Scale
-#   - 8-cycle Activation-Stationary Ping-Pong RF + 16 KiB Dual-Port Psum SRAM
+#   - Zero TCDM BW Increase -> 32.77 TOPS (W4A8 @ 1 GHz), Unified 8u x 4u MXFP/INT/BF16
+#   - 16-cycle Activation-Stationary (head_dim=128 1:1) + 32 KiB Dual-Port Psum SRAM
 # =============================================================================
 project:
-  name: "apex_tile_16tops_dpe_8x4x32x8"
-  version: "48.0.0"
+  name: "apex_tile_32tops_dpe_16x4x32x8"
+  version: "51.0.0"
   target_freq_mhz: 1000
   baseline_pulp_common_cells: "1.38.0"
 
@@ -57,13 +57,13 @@ gemm:
   slot: "magia_redmule_replacement"
   mmio_base: 0x00100000
   # Configurable Block-DPE Geometry: N x (in_row, dp_len, out_col)
-  dpe_blocks: 8
+  dpe_blocks: 16
   dpe_in_row: 4
   dpe_dp_len: 32
   dpe_out_col: 8
   dpe_act_bits: 8
   dpe_wgt_bits: 4
-  act_stationary_cycles: "auto"    # Auto = 8 cycles (64 output cols)
+  act_stationary_cycles: "auto"    # Auto = 16 cycles (128 output cols = head_dim)
   systolic_group_size: 4           # 1-cyc Weight pipe reg every 4 blocks (fanout <= 4)
   decode_bcast_en: true            # Dual-Mode: Decode M=1..4 Act-Broadcast
   # Auto-Derived TCDM Ports from DPE dimensions (A=1024b, B=1024b, C=512b)
@@ -116,6 +116,7 @@ xdma:
   tcdm_width_bits: "auto"
   inline_transpose_enable: true
   inline_mxfp11_decode_enable: true
+  decompressor_arch: "FIXED_FAST"  # v51: Fixed-Length 3:4 Gearbox (Dense/Pal3/6b->8b/ExpIdx) + 1024b Bypass #1
   decompressor_ways: 32
   pipe_stage_recon: true
   split_scale_stream_enable: true

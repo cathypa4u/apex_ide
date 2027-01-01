@@ -43,6 +43,9 @@ module apex_gemm_dpe_array #(
   input  logic [7:0]                  scale_exp_b_i,
   input  logic                        scale_shift_en_i,
   input  logic [3:0]                  pass_shift_i,
+  input  logic [2:0]                  fmt_a_i,
+  input  logic [2:0]                  fmt_b_i,
+  input  logic [7:0]                  zp_b_i,
   input  logic                        psum_clear_i,
   input  logic                        psum_wr_bank_i,
   input  logic [PSUM_ADDR_W-1:0]      psum_addr_i,
@@ -87,6 +90,9 @@ module apex_gemm_dpe_array #(
   logic [7:0]             sys_scale_b  [0:NUM_STAGES-1];
   logic                   sys_scale_en [0:NUM_STAGES-1];
   logic [3:0]             sys_pshift   [0:NUM_STAGES-1];
+  logic [2:0]             sys_fmt_a    [0:NUM_STAGES-1];
+  logic [2:0]             sys_fmt_b    [0:NUM_STAGES-1];
+  logic [7:0]             sys_zp_b     [0:NUM_STAGES-1];
   logic [N_BLK-1:0]       sys_blk_mask [0:NUM_STAGES-1];
 
   assign sys_wgt[0]      = port_b_data_i;
@@ -99,6 +105,9 @@ module apex_gemm_dpe_array #(
   assign sys_scale_b[0]  = scale_exp_b_i;
   assign sys_scale_en[0] = scale_shift_en_i;
   assign sys_pshift[0]   = pass_shift_i;
+  assign sys_fmt_a[0]    = fmt_a_i;
+  assign sys_fmt_b[0]    = fmt_b_i;
+  assign sys_zp_b[0]     = zp_b_i;
   assign sys_blk_mask[0] = (blk_active_mask_i == '0) ? {N_BLK{1'b1}} : blk_active_mask_i;
 
   genvar s;
@@ -116,6 +125,9 @@ module apex_gemm_dpe_array #(
           sys_scale_b[s]  <= 8'd127;
           sys_scale_en[s] <= 1'b0;
           sys_pshift[s]   <= 4'd0;
+          sys_fmt_a[s]    <= 3'd0;
+          sys_fmt_b[s]    <= 3'd1;
+          sys_zp_b[s]     <= 8'd0;
           sys_blk_mask[s] <= {N_BLK{1'b1}};
         end else begin
           sys_wgt[s]      <= sys_wgt[s-1];
@@ -128,6 +140,9 @@ module apex_gemm_dpe_array #(
           sys_scale_b[s]  <= sys_scale_b[s-1];
           sys_scale_en[s] <= sys_scale_en[s-1];
           sys_pshift[s]   <= sys_pshift[s-1];
+          sys_fmt_a[s]    <= sys_fmt_a[s-1];
+          sys_fmt_b[s]    <= sys_fmt_b[s-1];
+          sys_zp_b[s]     <= sys_zp_b[s-1];
           sys_blk_mask[s] <= sys_blk_mask[s-1];
         end
       end
@@ -166,6 +181,9 @@ module apex_gemm_dpe_array #(
         .clk_i            (clk_i),
         .rst_ni           (rst_ni),
         .blk_en_i         (sys_blk_mask[STG][b]),
+        .fmt_a_i          (sys_fmt_a[STG]),
+        .fmt_b_i          (sys_fmt_b[STG]),
+        .zp_b_i           (sys_zp_b[STG]),
         .preload_en_i     (blk_preload_en),
         .preload_data_i   (port_a_data_i),
         .bank_swap_i      (sys_swap[STG]),

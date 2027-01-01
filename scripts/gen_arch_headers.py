@@ -308,6 +308,9 @@ def main():
     fu3_micro_en     = 1 if fu_cfg.get("fu3_micro_reshuf_en", False) else 0
     vpu_lut_sfu_en   = 1 if fu_cfg.get("fu2_lut_sfu_en", spatz.get("lut_sfu_enable", True)) else 0
     vpu_epilogue_en  = 1 if fu_cfg.get("fu2_fused_epilogue_en", True) else 0
+    dec_arch_str     = str(xdma.get("decompressor_arch", "FIXED_FAST")).upper()
+    dec_fixed_fast   = 1 if dec_arch_str == "FIXED_FAST" else 0
+    unified_mxfp_dpe = 1 if gemm.get("unified_mxfp_dpe", True) else 0
 
     sv_pkg = f"""// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
@@ -364,6 +367,7 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_GEMM_SYSTOLIC_GRP     = {dpe['systolic_grp']};
   localparam bit          APEX_GEMM_DECODE_BCAST_EN  = 1'b{dpe['decode_bcast_en']};
   localparam int unsigned APEX_GEMM_PSUM_SRAM_KB     = {dpe['psum_sram_total_kb']};
+  localparam bit          APEX_GEMM_UNIFIED_MXFP_DPE = 1'b{unified_mxfp_dpe};
 
   // Spatz-32 VPU + APEX-VPU + 4-Bank Resident LUT-SFU
   localparam int unsigned APEX_SPATZ_VLEN            = {spatz['vlen_bits']};
@@ -382,13 +386,14 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_MACRO_TRANSPOSE_BEATS = {reshuf['macro_transpose_beats']};
   localparam int unsigned APEX_MICRO_SLICE_BITS      = {reshuf['micro_slice_bits']};
 
-  // SNAX xDMA + Scalable 11-Format AXI-Stream Decompressor
+  // SNAX xDMA + v51 Fixed-Length Fast Decompressor (3:4 Gearbox + Bypass #1 1024b)
   localparam int unsigned APEX_XDMA_MMIO_BASE        = 32'h{xdma['mmio_base']:08X};
   localparam int unsigned APEX_XDMA_L2_BITS          = {l2_w};
   localparam int unsigned APEX_XDMA_TCDM_BITS        = {xdma['tcdm_width_bits']};
   localparam int unsigned APEX_XDMA_DEC_CLUSTERS     = {dec_clusters};
   localparam int unsigned APEX_XDMA_DEC_WAYS         = {dec_ways};
   localparam bit          APEX_XDMA_DEC_EN           = 1'b{dec_en};
+  localparam bit          APEX_XDMA_DEC_FIXED_FAST   = 1'b{dec_fixed_fast};
   localparam bit          APEX_XDMA_MACRO_EN         = 1'b{macro_en};
   localparam bit          APEX_XDMA_SPLIT_SCALE_EN   = 1'b{split_en};
   localparam bit          APEX_XDMA_PIPE_STAGE_RECON = 1'b{dec_pipe};
@@ -513,6 +518,7 @@ endpackage
 #define APEX_GEMM_SYSTOLIC_GRP     ({dpe['systolic_grp']}U)
 #define APEX_GEMM_DECODE_BCAST_EN  ({dpe['decode_bcast_en']}U)
 #define APEX_GEMM_PSUM_SRAM_KB     ({dpe['psum_sram_total_kb']}U)
+#define APEX_GEMM_UNIFIED_MXFP_DPE ({unified_mxfp_dpe}U)
 
 #define APEX_SPATZ_DLEN            ({spatz['dlen_bits']}U)
 #define APEX_SPATZ_LANES           ({spatz['num_lanes']}U)
@@ -528,6 +534,7 @@ endpackage
 #define APEX_XDMA_DEC_CLUSTERS     ({dec_clusters}U)
 #define APEX_XDMA_DEC_WAYS         ({dec_ways}U)
 #define APEX_XDMA_DEC_EN           ({dec_en}U)
+#define APEX_XDMA_DEC_FIXED_FAST   ({dec_fixed_fast}U)
 #define APEX_XDMA_MACRO_EN         ({macro_en}U)
 #define APEX_XDMA_PIPE_STAGE_RECON ({dec_pipe}U)
 #define APEX_XDMA_DUAL_CH_EN       ({xdma_dual_ch}U)

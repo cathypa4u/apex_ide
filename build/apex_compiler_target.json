@@ -1,6 +1,6 @@
 {
   "schema": "apex_compiler_target_v39",
-  "project": "apex_tile_16tops_dpe_8x4x32x8",
+  "project": "apex_tile_32tops_dpe_16x4x32x8",
   "target_freq_mhz": 1000,
   "tcdm": {
     "total_kb": 1024,

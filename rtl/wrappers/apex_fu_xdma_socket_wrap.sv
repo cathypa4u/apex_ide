@@ -61,6 +61,8 @@ module apex_fu_xdma_socket_wrap
 
   logic raw_gnt, raw_tx_valid, raw_tx_we, xdma_byp_self_en, cmd_mode_q;
   logic [APEX_XDMA_TCDM_BITS-1:0] raw_tx_data, eff_tx_data;
+  logic        byp_wide_valid;
+  logic [1023:0] byp_wide_data;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
@@ -89,17 +91,23 @@ module apex_fu_xdma_socket_wrap
   assign tcdm_tx_valid_o = raw_tx_valid && !use_bypass;
   assign tcdm_tx_we_o    = raw_tx_we;
   assign tcdm_tx_data_o  = eff_tx_data;
-  assign byp_tx_valid_o  = raw_tx_valid && use_bypass;
+  assign byp_tx_valid_o  = (use_bypass && byp_wide_valid) || (raw_tx_valid && use_bypass && !byp_wide_valid);
 
+  logic [APEX_GEMM_HCI_B_BITS-1:0] byp_legacy_data;
   generate
     if (APEX_GEMM_HCI_B_BITS >= APEX_XDMA_TCDM_BITS) begin : gen_byp_pad
       localparam int unsigned PAD_W = APEX_GEMM_HCI_B_BITS - APEX_XDMA_TCDM_BITS;
-      if (PAD_W > 0) assign byp_tx_data_o = {{PAD_W{1'b0}}, eff_tx_data};
-      else           assign byp_tx_data_o = eff_tx_data;
+      if (PAD_W > 0) assign byp_legacy_data = {{PAD_W{1'b0}}, eff_tx_data};
+      else           assign byp_legacy_data = eff_tx_data;
     end else begin : gen_byp_trunc
-      assign byp_tx_data_o = eff_tx_data[APEX_GEMM_HCI_B_BITS-1:0];
+      assign byp_legacy_data = eff_tx_data[APEX_GEMM_HCI_B_BITS-1:0];
     end
   endgenerate
+
+  // Full 1024b Bypass #1 when Fixed-Fast 3:4 gearbox packs 2x512b -> 1x1024b (85.3 GB/s)
+  assign byp_tx_data_o = (byp_wide_valid && APEX_GEMM_HCI_B_BITS >= 1024)
+                         ? byp_wide_data[APEX_GEMM_HCI_B_BITS-1:0]
+                         : byp_legacy_data;
 
   wire eff_tx_ready = use_bypass ? byp_tx_ready_i : tcdm_tx_ready_i;
 
@@ -118,7 +126,10 @@ module apex_fu_xdma_socket_wrap
     .m_axi_wvalid_o(), .m_axi_wready_i(1'b0), .m_axi_wdata_o(), .m_axi_wstrb_o(), .m_axi_wlast_o(),
     .m_axi_bvalid_i(1'b0), .m_axi_bready_o(),
     .busy_o(fu_busy_o), .evt_done_irq_o(fu_done_pulse_o), .fifo_space_o(fu_fifo_space_o),
-    .byp_gemm_en_o(xdma_byp_self_en), .evt_irq_vec_i(evt_irq_vec_i)
+    .byp_gemm_en_o(xdma_byp_self_en),
+    .byp_wide_valid_o(byp_wide_valid),
+    .byp_wide_data_o(byp_wide_data),
+    .evt_irq_vec_i(evt_irq_vec_i)
   );
 
 endmodule

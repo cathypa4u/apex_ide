@@ -17,7 +17,10 @@ package apex_gemm_pkg;
     FMT_ZPINT4 = 3'd1,
     FMT_MXFP4  = 3'd2,
     FMT_MXFP8  = 3'd3,
-    FMT_BF16   = 3'd4
+    FMT_BF16   = 3'd4,
+    FMT_MXFP6  = 3'd5,
+    FMT_ZPINT8 = 3'd6,
+    FMT_ZPINT6 = 3'd7
   } prec_fmt_e;
 
   typedef enum logic [1:0] {

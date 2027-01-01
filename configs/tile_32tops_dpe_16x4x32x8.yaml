@@ -116,7 +116,8 @@ xdma:
   tcdm_width_bits: "auto"
   inline_transpose_enable: true
   inline_mxfp11_decode_enable: true
-  decompressor_ways: 8
+  decompressor_arch: "FIXED_FAST"  # v51: Fixed-Length 3:4 Gearbox (Dense/Pal3/6b->8b/ExpIdx) + 1024b Bypass #1
+  decompressor_ways: 32
   pipe_stage_recon: true
   split_scale_stream_enable: true
   dual_channel_rw_enable: true     # v42 Dual-Channel xDMA (Read Prefetch || KV Writeback)

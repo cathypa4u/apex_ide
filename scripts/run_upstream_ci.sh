@@ -26,12 +26,6 @@ APEX_RTL=(
   rtl/gemm/apex_gemm_dpe_tile_wrapper.sv
   rtl/common/apex_fifo_rf_1r1w.sv
   rtl/decompressor/elastic_fifo.sv
-  rtl/decompressor/blk_meta_delta_dec.sv
-  rtl/decompressor/switchable_weight_canon_core.sv
-  rtl/decompressor/decoder_cluster_top.sv
-  rtl/decompressor/axi_dma_rr_fetcher.sv
-  rtl/decompressor/axi_decoder_cluster_top.sv
-  rtl/decompressor/scalable_axi_decoder_array_top.sv
   rtl/apex_mxfp11_decompressor.sv
   rtl/apex_macro_reshuffler.sv
   rtl/apex_xdma_axi4_burst_mover.sv
