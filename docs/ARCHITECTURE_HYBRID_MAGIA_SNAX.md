@@ -139,7 +139,7 @@ flowchart LR
    - **복합 / 후처리 / 예외 Reduction:** Tile **VPU** (`+ Residual`, `RMSNorm`, `Online Softmax` 퓨전) 및 **RVV-CC** (Custom Op, FP32/INT64 누적, Top-K, MoE 라우팅).
 3. **HeMAiA / SNAX / MAGIA 개선 및 Bypass #1 완료:**
    - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`) — [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)에 `est_allreduce_cyc_per_op` / `est_total_interpod_cyc` 비용 모델 반영.
-   - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `apex_rt_sync_wfe()` (`-DAPEX_RT_USE_WFE=1` RV32IMC 빌드 **PASS**).
+   - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `APEX_RT_EVT_BASE`를 실제 매핑 주소(`0x001030D0`, `evtu_cfg_req`)로 수정 후 **`-DAPEX_RT_USE_WFE=1` Dual-CV32E40X RTL 회귀 PASS** (`custom_mlp_3layer`: `243c → 151c`, **1.61×**, DecOpt `187c`, **1.30×**).
    - **Bypass #1 (`xDMA → GEMM B`) 수정 및 실측 PASS:**
      - [apex_mlir_opt.py](../compiler/apex_mlir_opt.py)에 `byp1_in_flight` 직렬화 추가 및 [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)와 함께 SSOT `act_stat_cyc * 3 // 2` (`24` input beats → `32` `512b` → `16` `1024b` wide beats = `ACT_STAT_CYC=16`) 계약 반영.
      - `custom_mlp_3layer.onnx`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`).
@@ -147,6 +147,7 @@ flowchart LR
 4. **System Top Host CPU (`CVA6`) & 경량 Hardware Pod Sequencer (HeMAiA + MAGIA 하이브리드):**
    - `CVA6`가 상위 정책/그래프/예외 처리 담당(HeMAiA), `magia_event_unit` + `fsync`가 타일 간 비동기 배리어/WFE 담당(MAGIA), [apex_system_pod_sequencer.sv](../rtl/ctrl/apex_system_pod_sequencer.sv)는 레이어 수/Pod 마스크/Collective 트리거만 반복하는 경량 **Command-List/Loop Dispatcher**로 유지 (`make sim-pod-seq`: `28 cyc` **PASS**).
    - [apex_system_top_gen.sv](../rtl/generated/apex_system_top_gen.sv)에서 `.cmd_valid_i(1'b0)` tie-off와 `coll_out_unused` 제거 및 실제 Host/Collective 포트 노출 (`third_party/cva6` 클론 완료).
+   - [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv)는 실제 upstream 표준 AXI NI(`floo_nw_chimney` × 20 + `floo_nw_router` × 16)로 생성됨.
 5. **Yosys 0.33 면적 / 로직 뎁스(LTP) 실측:**
    - `apex_system_pod_sequencer`: **`533 cells`**, `100 FFs`, **`LTP = 18`** (1 GHz 여유 충족).
-   - `apex_noc_red_offload_alu` (v53 2-stage → **v54 3-stage shared**): **`LTP 58 → 33` (−43.1%)**, `25,089 → 27,582 cells` (파이프라인 FF 증가분 `1,548 → 3,443 FFs` 중 `2,560 unreset`, 조합 로직 축소).
+   - `apex_noc_red_offload_alu`: v53(`LTP=58`, `25,089 cells`) → v54(`LTP=33`, `27,582 cells`, `3,443 FFs`) → **v55(`LTP=32`, `26,808 cells`, `2,931 FFs`, `−512 FFs` 및 `LTP −44.8%`)**.

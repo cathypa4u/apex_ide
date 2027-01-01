@@ -1,27 +1,14 @@
 // =============================================================================
-// APEX-LLM v54: 1 GHz 3-Stage Pipelined 512b NoC Reduction Offload ALU
+// APEX-LLM v55: 1 GHz 3-Stage Pipelined 512b NoC Reduction Offload ALU
 // -----------------------------------------------------------------------------
 // Plugs directly into FlooNoC 0.9.0 `offload_wide_req_o` / `offload_wide_rsp_i`
 // (configured with `rd_pipeline_depth: 2, cut_offload_intf: true` for 1 GHz).
 //
-// 1 GHz & Area Optimization (v54 vs v53):
-//   1) 3-Stage Pipeline (splits align vs add+normalize to cut LTP from 58 -> ~30):
-//        - Stage 1 : Input register (cuts FlooNoC router routing delay)
-//        - Stage 2 : Compare/swap + exponent diff + mantissa right-shift (+ INT32 add)
-//        - Stage 3 : Mantissa add/sub + bounded 3-bit LZC normalize + pack
-//   2) Shared Datapath (cuts cell count by ~30% vs v53):
-//        - FP32_ADD (op=2, 16 lanes, BF16-fast upper half) REUSES BF16 lanes 0..15
-//          instead of instantiating 16 duplicate FP adders!
-//   3) Unreset wide datapath FFs across all 3 stages (saves 2,500+ async-reset pins).
-//
-// Hybrid Architecture Policy:
-//   - Simple elementwise reductions -> THIS dedicated offload unit (0 TCDM
-//     round-trips, 0 VPU/RVV deadlock risk, minimal area/power):
-//       * op_i == 2'd0 : INT32_ADD (16 x 32b signed/wrapping add)
-//       * op_i == 2'd1 : BF16_ADD  (32 x 16b Brain Float add, FTZ)
-//       * op_i == 2'd2 : FP32_ADD  (16 x 32b BF16-precision fast add via shared lanes)
-//   - Complex / fused reductions (Residual+RMSNorm, Online Softmax, Top-K,
-//     MoE routing, IEEE FP32/INT64 custom ops) -> Tile VPU / RVV-CC.
+// 1 GHz & Area Optimization (v55 vs v54):
+//   - Eliminated redundant `s2_byp_val_q` (512 FFs) by reusing
+//     `{s2_s_lg_q, s2_e_lg_q, s2_m_lg_q[6:0]}` directly for zero-bypass lanes!
+//   - Preserves 3-stage pipeline (LTP ~33, 1 GHz closure) & shared BF16/FP32 lanes.
+//   - Unreset wide datapath FFs across all 3 stages.
 // =============================================================================
 `timescale 1ns/1ps
 
@@ -57,14 +44,14 @@ module apex_noc_red_offload_alu #(
   logic [DATA_W-1:0] s1_a_q, s1_b_q;
 
   // Stage 2: Prepared BF16 alignment registers (32 shared lanes) + INT32 result
-  logic              s2_valid_q;
-  logic [1:0]        s2_op_q;
-  logic [ID_W-1:0]   s2_id_q;
-  logic [DATA_W-1:0] s2_int_q;
-  logic [N_BF16-1:0] s2_s_lg_q;
-  logic [N_BF16-1:0] s2_same_s_q;
-  logic [N_BF16-1:0] s2_bypass_q;
-  logic [N_BF16*16-1:0] s2_byp_val_q;
+  // Note: bypass value is packed directly into {s2_s_lg_q, s2_e_lg_q, s2_m_lg_q[6:0]}!
+  logic                 s2_valid_q;
+  logic [1:0]           s2_op_q;
+  logic [ID_W-1:0]      s2_id_q;
+  logic [DATA_W-1:0]    s2_int_q;
+  logic [N_BF16-1:0]    s2_s_lg_q;
+  logic [N_BF16-1:0]    s2_same_s_q;
+  logic [N_BF16-1:0]    s2_bypass_q;
   logic [N_BF16*8-1:0]  s2_e_lg_q;
   logic [N_BF16*8-1:0]  s2_m_lg_q;
   logic [N_BF16*8-1:0]  s2_m_aln_q;
@@ -74,17 +61,15 @@ module apex_noc_red_offload_alu #(
   logic [ID_W-1:0]   s3_id_q;
   logic [DATA_W-1:0] s3_res_q;
 
-  wire s3_ready    = !s3_valid_q || rsp_ready_i;
-  wire s2_ready    = !s2_valid_q || s3_ready;
+  wire s3_ready      = !s3_valid_q || rsp_ready_i;
+  wire s2_ready      = !s2_valid_q || s3_ready;
   assign req_ready_o = !s1_valid_q || s2_ready;
 
   assign rsp_valid_o = s3_valid_q;
   assign rsp_id_o    = s3_id_q;
   assign rsp_data_o  = s3_res_q;
 
-  // Input mux for shared BF16 lanes 0..15:
-  //   op==1 (BF16) -> all 32 lanes take packed 16b elements directly
-  //   op==2 (FP32) -> lanes 0..15 take upper 16b of each 32b FP32 element (shared!)
+  // Input mux for shared BF16 lanes 0..15
   logic [N_BF16*16-1:0] lane_a_comb, lane_b_comb;
   always_comb begin
     lane_a_comb = s1_a_q;
@@ -98,10 +83,9 @@ module apex_noc_red_offload_alu #(
   end
 
   // Stage 2 combinational: compare/swap + align + INT32_ADD
-  logic [DATA_W-1:0]    s2_int_comb;
-  logic [N_BF16-1:0]    s2_s_lg_comb, s2_same_s_comb, s2_bypass_comb;
-  logic [N_BF16*16-1:0] s2_byp_val_comb;
-  logic [N_BF16*8-1:0]  s2_e_lg_comb, s2_m_lg_comb, s2_m_aln_comb;
+  logic [DATA_W-1:0]   s2_int_comb;
+  logic [N_BF16-1:0]   s2_s_lg_comb, s2_same_s_comb, s2_bypass_comb;
+  logic [N_BF16*8-1:0] s2_e_lg_comb, s2_m_lg_comb, s2_m_aln_comb;
 
   always_comb begin
     for (int i = 0; i < N_INT32; i++) begin
@@ -121,24 +105,21 @@ module apex_noc_red_offload_alu #(
       m_lg = 8'd0; m_sm = 8'd0;
 
       if (ea == 8'd0) begin
-        s2_bypass_comb[i]         = 1'b1;
-        s2_byp_val_comb[i*16+:16] = (eb == 8'd0) ? 16'd0 : b;
-        s2_s_lg_comb[i]           = 1'b0;
-        s2_same_s_comb[i]         = 1'b1;
-        s2_e_lg_comb[i*8+:8]      = 8'd0;
-        s2_m_lg_comb[i*8+:8]      = 8'd0;
-        s2_m_aln_comb[i*8+:8]     = 8'd0;
+        s2_bypass_comb[i]    = 1'b1;
+        s2_s_lg_comb[i]      = (eb == 8'd0) ? 1'b0 : sb;
+        s2_same_s_comb[i]    = 1'b1;
+        s2_e_lg_comb[i*8+:8] = (eb == 8'd0) ? 8'd0 : eb;
+        s2_m_lg_comb[i*8+:8] = (eb == 8'd0) ? 8'd0 : {1'b0, b[6:0]};
+        s2_m_aln_comb[i*8+:8]= 8'd0;
       end else if (eb == 8'd0) begin
-        s2_bypass_comb[i]         = 1'b1;
-        s2_byp_val_comb[i*16+:16] = a;
-        s2_s_lg_comb[i]           = 1'b0;
-        s2_same_s_comb[i]         = 1'b1;
-        s2_e_lg_comb[i*8+:8]      = 8'd0;
-        s2_m_lg_comb[i*8+:8]      = 8'd0;
-        s2_m_aln_comb[i*8+:8]     = 8'd0;
+        s2_bypass_comb[i]    = 1'b1;
+        s2_s_lg_comb[i]      = sa;
+        s2_same_s_comb[i]    = 1'b1;
+        s2_e_lg_comb[i*8+:8] = ea;
+        s2_m_lg_comb[i*8+:8] = {1'b0, a[6:0]};
+        s2_m_aln_comb[i*8+:8]= 8'd0;
       end else begin
-        s2_bypass_comb[i]         = 1'b0;
-        s2_byp_val_comb[i*16+:16] = 16'd0;
+        s2_bypass_comb[i]    = 1'b0;
         if ({ea, ma} >= {eb, mb}) begin
           s_lg = sa; e_lg = ea; m_lg = ma;
           s_sm = sb; e_sm = eb; m_sm = mb;
@@ -176,7 +157,7 @@ module apex_noc_red_offload_alu #(
       sh    = 3'd0;
 
       if (s2_bypass_q[i]) begin
-        bf16_res_comb[i*16+:16] = s2_byp_val_q[i*16+:16];
+        bf16_res_comb[i*16+:16] = {s_lg, e_lg, m_lg[6:0]};
       end else if (s2_same_s_q[i]) begin
         m_sum = {1'b0, m_lg} + {1'b0, m_aln};
         if (m_sum[8]) begin
@@ -262,14 +243,13 @@ module apex_noc_red_offload_alu #(
       s1_b_q <= req_op_b_i;
     end
     if (s2_ready && s1_valid_q) begin
-      s2_int_q     <= s2_int_comb;
-      s2_s_lg_q    <= s2_s_lg_comb;
-      s2_same_s_q  <= s2_same_s_comb;
-      s2_bypass_q  <= s2_bypass_comb;
-      s2_byp_val_q <= s2_byp_val_comb;
-      s2_e_lg_q    <= s2_e_lg_comb;
-      s2_m_lg_q    <= s2_m_lg_comb;
-      s2_m_aln_q   <= s2_m_aln_comb;
+      s2_int_q    <= s2_int_comb;
+      s2_s_lg_q   <= s2_s_lg_comb;
+      s2_same_s_q <= s2_same_s_comb;
+      s2_bypass_q <= s2_bypass_comb;
+      s2_e_lg_q   <= s2_e_lg_comb;
+      s2_m_lg_q   <= s2_m_lg_comb;
+      s2_m_aln_q  <= s2_m_aln_comb;
     end
     if (s3_ready && s2_valid_q) begin
       s3_res_q <= s3_res_comb;
