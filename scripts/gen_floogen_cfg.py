@@ -66,6 +66,11 @@ routing:
   collective:
     en_narrow_multicast: false
     en_wide_multicast: {str(act_mc).lower()}
+    en_barrier: true
+    en_wide_reduction:
+      num_ops: 3
+      rd_pipeline_depth: 2
+      cut_offload_intf: true
 
 protocols:
   - name: "narrow_in"

@@ -151,6 +151,17 @@ def run_tile_partition_pass(
     out_mlir.parent.mkdir(parents=True, exist_ok=True)
     out_mlir.write_text("\n".join(mlir_lines) + "\n", encoding="utf-8")
 
+    # HeMAiA Chiplet D2D vs On-Die FlooNoC inter-pod AllReduce cost model (1 GHz)
+    pod_link_type = str(sys_cfg.get("pod_link_type", "ON_DIE_FLOONOC")).upper()
+    is_d2d = (pod_link_type == "D2D_UCIE") and (num_pods > 1)
+    d2d_lat_cyc = int(sys_cfg.get("d2d_latency_cyc", 12)) if is_d2d else 2
+    d2d_bw_gbs = float(sys_cfg.get("d2d_bw_gbs", 256)) if is_d2d else float(noc.get("wide_bits", 512)) / 8.0
+    allreduce_ops = len(partition_ops)
+    # 16KB BF16 reduction tensor per matmul across pods (ring AllReduce = 2*(P-1)/P)
+    ring_factor = (2.0 * (num_pods - 1) / num_pods) if num_pods > 1 else 0.0
+    bytes_per_ar = 64 * 128 * 2 * ring_factor
+    ar_cyc_per_op = int(round((d2d_lat_cyc * 2) + (bytes_per_ar / max(d2d_bw_gbs, 1.0)))) if num_pods > 1 else 0
+
     return {
         "mlir_path": str(out_mlir),
         "emitted_mlir_ops": emitted_ops,
@@ -159,5 +170,10 @@ def run_tile_partition_pass(
         "total_tiles": total_tiles,
         "usable_l1_kb_per_tile": usable_l1_kb,
         "noc_arch": noc.get("arch", "ASYMMETRIC_DUAL_PLANE"),
+        "pod_link_type": pod_link_type,
+        "d2d_latency_cyc": d2d_lat_cyc,
+        "d2d_bw_gbs": d2d_bw_gbs,
+        "est_allreduce_cyc_per_op": ar_cyc_per_op,
+        "est_total_interpod_cyc": ar_cyc_per_op * allreduce_ops,
         "partitioned_ops": partition_ops,
     }

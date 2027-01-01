@@ -125,23 +125,28 @@ flowchart LR
 
 ---
 
-## 6. v52 시스템 확장 (실제 Upstream FlooGen / DRAMsim3 / CVA6 / Bypass #1)
+## 6. v52/v53 시스템 확장 (실제 Upstream FlooGen / Hybrid Reduce / DRAMsim3 / CVA6 / Yosys)
 
-1. **실제 `FlooNoC` (`FlooGen 0.9.0`) CLI 연동:**
-   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — Fallback 에미터 제거, 실제 upstream `floogen 0.9.0` CLI로 [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv) (24 KB), [floo_apex_noc_pkg.sv](../rtl/generated/floogen/floo_apex_noc_pkg.sv) (9.6 KB), [apex_addrmap.rdl](../rtl/generated/floogen/apex_addrmap.rdl) 생성.
+1. **실제 `FlooNoC` (`FlooGen 0.9.0`) + TeraNoC 정책 연동:**
+   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — Fallback 에미터 제거, **`en_barrier: true`**, **`en_wide_multicast: true`**, **`en_wide_reduction: {num_ops: 3, rd_pipeline_depth: 2, cut_offload_intf: true}`** 활성으로 실제 [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv), [floo_apex_noc_pkg.sv](../rtl/generated/floogen/floo_apex_noc_pkg.sv), [apex_addrmap.rdl](../rtl/generated/floogen/apex_addrmap.rdl) 생성 (`offload_wide_req_o/rsp_i[15:0]` 노출).
+   - **TeraNoC 반영 원칙:** Narrow/Wide 이원화 채널로 HoL Blocking 차단, HBM `512~1024 GB/s` 확장 시 단일 `1024b` 라우터 대신 **`512b` 멀티 플레인** 유지(1 GHz 타이밍 클로저·배선 면적 유리).
    - Stage 2: [apex_floo_axi4_chimney_wrap.sv](../rtl/mesh/apex_floo_axi4_chimney_wrap.sv) — Weight Unicast (`EnMulticast=0`) / Act·Collective Multicast (`EnMulticast=1`) 표준 AXI4 Chimney 브리지.
    - Stage 3: [tb_dramsim3_eval.cpp](../bench/mesh/tb_dramsim3_eval.cpp) (`make sim-dramsim3`) — 실제 upstream `third_party/DRAMsim3/libdramsim3.so` 링크 검증:
      - `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**.
      - `LPDDR4_8Gb_x16_2400`: Weight Seq `9.14 GB/s (47.4%)`, KV Stride `9.43 GB/s (48.9%)`.
-2. **HeMAiA / SNAX / MAGIA 개선 및 Bypass #1 완료:**
-   - **xDMA 인라인 Collective Offload:** [apex_xdma_collective_unit.sv](../rtl/mesh/apex_xdma_collective_unit.sv) (Multicast / INT32 AllReduce).
-   - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`).
-   - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `apex_rt_sync_wfe()` (`APEX_RT_USE_WFE=1`).
+2. **Hybrid Reduction Offload 아키텍처 (NoC 전용 Adder vs Tile VPU/RVV):**
+   - **단순 `INT32 / BF16 / FP32 Add` (`AllReduce`):** [apex_noc_red_offload_alu.sv](../rtl/mesh/apex_noc_red_offload_alu.sv) (2단 파이프라인, 1,536 unreset FFs, TCDM 왕복 0, VPU/RVV 데드락 위험 0) — Verilator [tb_noc_red_offload_alu.cpp](../bench/mesh/tb_noc_red_offload_alu.cpp) **PASS**.
+   - **복합 / 후처리 / 예외 Reduction:** Tile **VPU** (`+ Residual`, `RMSNorm`, `Online Softmax` 퓨전) 및 **RVV-CC** (Custom Op, FP32/INT64 누적, Top-K, MoE 라우팅).
+3. **HeMAiA / SNAX / MAGIA 개선 및 Bypass #1 완료:**
+   - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`) — [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)에 `est_allreduce_cyc_per_op` / `est_total_interpod_cyc` 비용 모델 반영.
+   - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `apex_rt_sync_wfe()` (`-DAPEX_RT_USE_WFE=1` RV32IMC 빌드 **PASS**).
    - **Bypass #1 (`xDMA → GEMM B`) 수정 및 실측 PASS:**
      - [apex_mlir_opt.py](../compiler/apex_mlir_opt.py)에 `byp1_in_flight` 직렬화 추가 및 [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)와 함께 SSOT `act_stat_cyc * 3 // 2` (`24` input beats → `32` `512b` → `16` `1024b` wide beats = `ACT_STAT_CYC=16`) 계약 반영.
      - `custom_mlp_3layer.onnx`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`).
      - `llama_gqa_block.onnx`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Overlp `69.6%`, Conflicts `309 → 217`).
-3. **System Top Host CPU (`CVA6`) & Hardware Pod Sequencer (tie-off 제거):**
-   - `system.host_cpu: CV64A6 | CV32E40X | NONE`, `pod.scheduler: HW_POD_SEQUENCER`.
-   - `third_party/cva6` (`openhwgroup/cva6`) 클론 완료. [apex_system_top_gen.sv](../rtl/generated/apex_system_top_gen.sv)에서 `.cmd_valid_i(1'b0)` tie-off와 `coll_out_unused`를 제거하고 실제 `host_cmd_*` / `host_coll_*` / `host_irq_done_o` / `host_perf_*` 포트를 외부로 노출.
-   - [apex_system_pod_sequencer.sv](../rtl/ctrl/apex_system_pod_sequencer.sv) (`make sim-pod-seq`): **단일 Host Kick으로 4개 Pod × 4 Layer + Collective Sync + D2D Barrier를 `28 cyc`에 완료 (PASS)**.
+4. **System Top Host CPU (`CVA6`) & 경량 Hardware Pod Sequencer (HeMAiA + MAGIA 하이브리드):**
+   - `CVA6`가 상위 정책/그래프/예외 처리 담당(HeMAiA), `magia_event_unit` + `fsync`가 타일 간 비동기 배리어/WFE 담당(MAGIA), [apex_system_pod_sequencer.sv](../rtl/ctrl/apex_system_pod_sequencer.sv)는 레이어 수/Pod 마스크/Collective 트리거만 반복하는 경량 **Command-List/Loop Dispatcher**로 유지 (`make sim-pod-seq`: `28 cyc` **PASS**).
+   - [apex_system_top_gen.sv](../rtl/generated/apex_system_top_gen.sv)에서 `.cmd_valid_i(1'b0)` tie-off와 `coll_out_unused` 제거 및 실제 Host/Collective 포트 노출 (`third_party/cva6` 클론 완료).
+5. **Yosys 0.33 면적 / 로직 뎁스(LTP) 실측:**
+   - `apex_system_pod_sequencer`: **`533 cells`**, `100 FFs`, **`LTP = 18`** (1 GHz 여유 충족).
+   - `apex_noc_red_offload_alu`: **`25,089 cells`**, `1,536 unreset FFs` + `12 reset ctrl FFs`, **`LTP = 58`** (엄격한 1 GHz 타깃 시 Stage 2를 `align` / `add+norm` 3단 파이프라인으로 분할하고 BF16/FP32 가산기를 공유해 면적·뎁스 추가 절감 권장).
