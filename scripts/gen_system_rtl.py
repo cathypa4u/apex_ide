@@ -181,18 +181,29 @@ def emit_noc_pod_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc
 
 def emit_pod_top_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc: dict) -> str:
     n_tiles = pod_rows * pod_cols
+    ai = noc.get("auto_interleave", {})
+    cdc_en = 1 if noc.get("interpod_cdc_en", True) else 0
+    remap_mode_id = int(ai.get("dram_addr_remap_mode_id", 3))
+    dram_ch = max(1, int(ai.get("dram_channels", 4)))
+    pod_arch = str(noc.get("pod_intra_arch", "SYNC_XBAR")).upper()
     return f"""// =============================================================================
 // AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
-// APEX-LLM v51 Pod Top: {pod_rows}x{pod_cols} = {n_tiles} Tiles + Asymmetric NoC + FractalSync
+// APEX-LLM v64 Pod Top: {pod_rows}x{pod_cols} = {n_tiles} Tiles
+//   Intra-Pod NoC  : {pod_arch} (DATA_W={noc['wide_bits']}b, Narrow={noc['narrow_bits']}b)
+//   Ext-NoC Bridge : Unified TeraNoC Boundary (CDC={cdc_en} + DRAM_Remap={remap_mode_id}, CH={dram_ch})
+//   (Identical external NoC contract for both SYNC_XBAR and FLOONOC_MESH!)
 // =============================================================================
 module apex_pod_top_gen
   import apex_hybrid_cfg_pkg::*;
 #(
-  parameter int unsigned POD_ID    = 0,
-  parameter int unsigned POD_ROWS  = {pod_rows},
-  parameter int unsigned POD_COLS  = {pod_cols},
-  parameter int unsigned N_TILES   = POD_ROWS * POD_COLS,
-  parameter int unsigned DATA_W    = {noc['wide_bits']}
+  parameter int unsigned POD_ID          = 0,
+  parameter int unsigned POD_ROWS        = {pod_rows},
+  parameter int unsigned POD_COLS        = {pod_cols},
+  parameter int unsigned N_TILES         = POD_ROWS * POD_COLS,
+  parameter int unsigned DATA_W          = {noc['wide_bits']},
+  parameter bit          INTERPOD_CDC_EN = 1'b{cdc_en},
+  parameter int unsigned DRAM_REMAP_MODE = {remap_mode_id},
+  parameter int unsigned DRAM_NUM_CH     = {dram_ch}
 )(
   input  logic                                    clk_i,
   input  logic                                    rst_ni,
@@ -207,7 +218,7 @@ module apex_pod_top_gen
   output logic [N_TILES-1:0][31:0]                tile_rodata_addr_o,
   input  logic [N_TILES-1:0][31:0]                tile_rodata_rdata_i,
 
-  // Pod Asymmetric Dual-Plane NoC Injection Ports
+  // Pod Asymmetric Dual-Plane NoC Injection Ports (from external System NoC)
   input  logic                                    wgt_inj_valid_i,
   output logic                                    wgt_inj_ready_o,
   input  logic [DATA_W-1:0]                       wgt_inj_data_i,
@@ -243,7 +254,65 @@ module apex_pod_top_gen
   logic [N_TILES-1:0][31:0]           tile_tcdm_conflicts;
   logic [N_TILES-1:0][31:0]           perf_tile_rx_beats;
 
-  // Cfg-Driven Asymmetric Multi-Plane FlooNoC
+  // ---------------------------------------------------------------------------
+  // Unified TeraNoC External Boundary (common to BOTH SYNC_XBAR & FLOONOC_MESH)
+  //   1) Sync-Async GALS CDC links (`common_cells` `cdc_fifo_gray`)
+  //   2) TeraNoC-style DRAM Channel Address Remapper (`apex_dram_addr_remapper`)
+  // ---------------------------------------------------------------------------
+  logic              wgt_cdc_valid, wgt_cdc_ready;
+  logic [DATA_W-1:0] wgt_cdc_data;
+  logic              act_cdc_valid, act_cdc_ready;
+  logic [DATA_W-1:0] act_cdc_data;
+
+  apex_pod_cdc_link #(
+    .DATA_W      ( DATA_W           ),
+    .LOG_DEPTH   ( 3                ),
+    .BYPASS_SYNC ( ~INTERPOD_CDC_EN )
+  ) u_ext_wgt_cdc (
+    .src_clk_i   ( clk_i           ),
+    .src_rst_ni  ( rst_ni          ),
+    .src_data_i  ( wgt_inj_data_i  ),
+    .src_valid_i ( wgt_inj_valid_i ),
+    .src_ready_o ( wgt_inj_ready_o ),
+    .dst_clk_i   ( clk_i           ),
+    .dst_rst_ni  ( rst_ni          ),
+    .dst_data_o  ( wgt_cdc_data    ),
+    .dst_valid_o ( wgt_cdc_valid   ),
+    .dst_ready_i ( wgt_cdc_ready   )
+  );
+
+  apex_pod_cdc_link #(
+    .DATA_W      ( DATA_W           ),
+    .LOG_DEPTH   ( 3                ),
+    .BYPASS_SYNC ( ~INTERPOD_CDC_EN )
+  ) u_ext_act_cdc (
+    .src_clk_i   ( clk_i           ),
+    .src_rst_ni  ( rst_ni          ),
+    .src_data_i  ( act_inj_data_i  ),
+    .src_valid_i ( act_inj_valid_i ),
+    .src_ready_o ( act_inj_ready_o ),
+    .dst_clk_i   ( clk_i           ),
+    .dst_rst_ni  ( rst_ni          ),
+    .dst_data_o  ( act_cdc_data    ),
+    .dst_valid_o ( act_cdc_valid   ),
+    .dst_ready_i ( act_cdc_ready   )
+  );
+
+  logic [47:0] pod_ext_dram_addr_remapped;
+  logic [$clog2(DRAM_NUM_CH > 1 ? DRAM_NUM_CH : 2)-1:0] pod_ext_dram_ch_sel;
+  apex_dram_addr_remapper #(
+    .ADDR_W     ( 48               ),
+    .NUM_CH     ( DRAM_NUM_CH      ),
+    .CH_MSB_OFF ( 28               ),
+    .DRAM_BASE  ( 48'h0000_8000_0000 )
+  ) u_ext_dram_remap (
+    .cfg_mode_i ( DRAM_REMAP_MODE[2:0]       ),
+    .addr_i     ( 48'h0000_8000_0000 | {{16'd0, tile_instr_addr_o[0]}} ),
+    .addr_o     ( pod_ext_dram_addr_remapped ),
+    .ch_sel_o   ( pod_ext_dram_ch_sel        )
+  );
+
+  // Cfg-Driven Intra-Pod Interconnect ({pod_arch})
   apex_noc_pod_gen #(
     .DATA_W ( DATA_W   ),
     .MESH_X ( POD_COLS ),
@@ -251,9 +320,9 @@ module apex_pod_top_gen
   ) u_pod_noc (
     .clk_i                  ( clk_i                  ),
     .rst_ni                 ( rst_ni                 ),
-    .wgt_inj_valid_i        ( wgt_inj_valid_i        ),
-    .wgt_inj_ready_o        ( wgt_inj_ready_o        ),
-    .wgt_inj_data_i         ( wgt_inj_data_i         ),
+    .wgt_inj_valid_i        ( wgt_cdc_valid          ),
+    .wgt_inj_ready_o        ( wgt_cdc_ready          ),
+    .wgt_inj_data_i         ( wgt_cdc_data           ),
     .wgt_inj_bcast_i        ( wgt_inj_bcast_i        ),
     .wgt_inj_dst_x_i        ( wgt_inj_dst_x_i        ),
     .wgt_inj_dst_y_i        ( wgt_inj_dst_y_i        ),
@@ -262,9 +331,9 @@ module apex_pod_top_gen
     .wgt_tile_rx_valid_o    ( wgt_rx_valid           ),
     .wgt_tile_rx_ready_i    ( wgt_rx_ready           ),
     .wgt_tile_rx_data_o     ( wgt_rx_data            ),
-    .act_inj_valid_i        ( act_inj_valid_i        ),
-    .act_inj_ready_o        ( act_inj_ready_o        ),
-    .act_inj_data_i         ( act_inj_data_i         ),
+    .act_inj_valid_i        ( act_cdc_valid          ),
+    .act_inj_ready_o        ( act_cdc_ready          ),
+    .act_inj_data_i         ( act_cdc_data           ),
     .act_inj_bcast_i        ( act_inj_bcast_i        ),
     .act_inj_dst_x_i        ( act_inj_dst_x_i        ),
     .act_inj_dst_y_i        ( act_inj_dst_y_i        ),
