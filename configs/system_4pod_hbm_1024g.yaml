@@ -48,6 +48,11 @@ noc:
   pod_link_bits: 512
   planes_per_pod_edge: 3
   virtual_channels: 2
+  pod_intra_arch: "SYNC_XBAR"       # SYNC_XBAR (TeraNoC Group) | FLOONOC_MESH
+  interpod_cdc_en: true             # Sync-Async GALS boundary (common_cells cdc_fifo_gray)
+  remapper_en: true                 # Reuse third_party/TeraNoC/hardware/src/floo_remapper.sv
+  remapper_group_size: 4            # Power-of-2 TeraNoC remapping group size
+  dram_addr_remap_mode: "STRIPE_1KB" # BYPASS | STRIPE_64B | STRIPE_256B | STRIPE_1KB | XOR_HASH
   pod_noc:
     topology: "2D_MESH"             # 2D_MESH | RING | CROSSBAR
     wide_bits: 512
