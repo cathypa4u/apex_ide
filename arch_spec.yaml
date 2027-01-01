@@ -48,6 +48,22 @@ noc:
   pod_link_bits: 512
   planes_per_pod_edge: 2
   virtual_channels: 2
+  pod_noc:
+    topology: "2D_MESH"             # 2D_MESH | RING | CROSSBAR
+    wide_bits: 512                  # 256 | 512 | 1024
+    narrow_bits: 32                 # 32 | 64
+    u_planes: 1                     # Unicast-only planes (e.g., U:1 or U:2)
+    c_planes: 1                     # Collective (Mcast/Reduce/Barrier) planes (e.g., C:1)
+    virtual_channels: 2
+    steering_mode: "ASYMMETRIC_SPLIT" # ASYMMETRIC_SPLIT | ADDR_INTERLEAVE | LOAD_BALANCE_RR
+  system_noc:
+    topology: "2D_MESH_HIER"        # 2D_MESH_HIER | RING | CROSSBAR
+    wide_bits: 512                  # 256 | 512 | 1024
+    narrow_bits: 64                 # 32 | 64
+    u_planes: 1                     # Inter-pod Unicast planes
+    c_planes: 1                     # Inter-pod Collective planes
+    virtual_channels: 2
+    steering_mode: "ADDR_INTERLEAVE" # ASYMMETRIC_SPLIT | ADDR_INTERLEAVE | LOAD_BALANCE_RR
 
 upstream_ips:
   cv32e40x: true

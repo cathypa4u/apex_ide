@@ -152,6 +152,7 @@ def run_tile_partition_pass(
     out_mlir.write_text("\n".join(mlir_lines) + "\n", encoding="utf-8")
 
     # HeMAiA Chiplet D2D vs On-Die FlooNoC inter-pod AllReduce cost model (1 GHz)
+    sys_cfg = target.get("system", {})
     pod_link_type = str(sys_cfg.get("pod_link_type", "ON_DIE_FLOONOC")).upper()
     is_d2d = (pod_link_type == "D2D_UCIE") and (num_pods > 1)
     d2d_lat_cyc = int(sys_cfg.get("d2d_latency_cyc", 12)) if is_d2d else 2

@@ -1,15 +1,15 @@
 // =============================================================================
-// AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
 // APEX-LLM v51 Full System Top:
-//   Pods        : 1x1 = 1 Pods (4 Total Tiles)
-//   DRAM Target : LPDDR5X_LP6 @ 256 GB/s
-//   NoC         : 2D_MESH_HIER / ASYMMETRIC_DUAL_PLANE (Pod-Link 512b x 2 planes)
+//   Pods        : 2x2 = 4 Pods (16 Total Tiles)
+//   DRAM Target : HBM3E_4CH @ 1024 GB/s
+//   NoC         : 2D_MESH_HIER / ASYMMETRIC_DUAL_PLANE (Pod-Link 512b x 3 planes)
 // =============================================================================
 module apex_system_top_gen
   import apex_hybrid_cfg_pkg::*;
 #(
-  parameter int unsigned SYS_POD_ROWS  = 1,
-  parameter int unsigned SYS_POD_COLS  = 1,
+  parameter int unsigned SYS_POD_ROWS  = 2,
+  parameter int unsigned SYS_POD_COLS  = 2,
   parameter int unsigned N_PODS        = SYS_POD_ROWS * SYS_POD_COLS,
   parameter int unsigned POD_ROWS      = 2,
   parameter int unsigned POD_COLS      = 2,

@@ -1,5 +1,5 @@
 // =============================================================================
-// AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
 // APEX-LLM v51 Pod Top: 2x2 = 4 Tiles + Asymmetric NoC + FractalSync
 // =============================================================================
 module apex_pod_top_gen

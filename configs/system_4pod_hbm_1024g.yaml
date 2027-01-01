@@ -46,8 +46,24 @@ noc:
   wgt_plane_multicast: false        # Weight Plane: Unicast-only (EnMulticast=0)
   act_plane_multicast: true         # Act/Collective Plane: XY-Mask Multicast (EnMulticast=1)
   pod_link_bits: 512
-  planes_per_pod_edge: 2
+  planes_per_pod_edge: 3
   virtual_channels: 2
+  pod_noc:
+    topology: "2D_MESH"             # 2D_MESH | RING | CROSSBAR
+    wide_bits: 512
+    narrow_bits: 32
+    u_planes: 2                     # U:2 Unicast Weight/KV planes (128 GB/s/edge)
+    c_planes: 1                     # C:1 Collective Act/AllReduce plane (64 GB/s/edge)
+    virtual_channels: 2
+    steering_mode: "ADDR_INTERLEAVE"
+  system_noc:
+    topology: "2D_MESH_HIER"        # 2D_MESH_HIER | RING | CROSSBAR
+    wide_bits: 512
+    narrow_bits: 64
+    u_planes: 2                     # U:2 Inter-Pod Unicast planes (128 GB/s/edge)
+    c_planes: 1                     # C:1 Inter-Pod Collective plane (64 GB/s/edge)
+    virtual_channels: 2
+    steering_mode: "LOAD_BALANCE_RR"
 
 upstream_ips:
   cv32e40x: true

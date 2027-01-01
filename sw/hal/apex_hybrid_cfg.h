@@ -1,4 +1,4 @@
-// AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
 #ifndef APEX_HYBRID_CFG_H
 #define APEX_HYBRID_CFG_H
 
@@ -102,12 +102,12 @@
 #define APEX_POD_HW_SEQ_EN         (1U)
 #define APEX_POD_COLL_OFFLOAD_EN   (1U)
 #define APEX_POD_XDMA_MCAST_EN     (1U)
-#define APEX_SYS_POD_ROWS          (1U)
-#define APEX_SYS_POD_COLS          (1U)
-#define APEX_SYS_PODS              (1U)
-#define APEX_SYS_TOTAL_TILES       (4U)
-#define APEX_SYS_DRAM_BW_GBS       (256U)
-#define APEX_SYS_D2D_UCIE_EN       (0U)
+#define APEX_SYS_POD_ROWS          (2U)
+#define APEX_SYS_POD_COLS          (2U)
+#define APEX_SYS_PODS              (4U)
+#define APEX_SYS_TOTAL_TILES       (16U)
+#define APEX_SYS_DRAM_BW_GBS       (1024U)
+#define APEX_SYS_D2D_UCIE_EN       (1U)
 #define APEX_SYS_D2D_LAT_CYC       (12U)
 #define APEX_SYS_D2D_BW_GBS        (256U)
 #define APEX_NOC_WIDE_BITS         (512U)
@@ -116,7 +116,22 @@
 #define APEX_NOC_WGT_MCAST_EN      (0U)
 #define APEX_NOC_ACT_MCAST_EN      (1U)
 #define APEX_NOC_POD_LINK_BITS     (512U)
-#define APEX_NOC_PLANES_PER_EDGE   (2U)
+#define APEX_NOC_PLANES_PER_EDGE   (3U)
 #define APEX_NOC_VCS               (2U)
+// v57 Hierarchical TeraNoC-style Pod NoC & System NoC
+#define APEX_POD_NOC_WIDE_BITS     (512U)
+#define APEX_POD_NOC_NARROW_BITS   (32U)
+#define APEX_POD_NOC_U_PLANES      (2U)
+#define APEX_POD_NOC_C_PLANES      (1U)
+#define APEX_POD_NOC_VCS           (2U)
+#define APEX_POD_NOC_STEER_MODE    (1U)
+#define APEX_POD_NOC_AGG_BW_GBS    (192U)
+#define APEX_SYS_NOC_WIDE_BITS     (512U)
+#define APEX_SYS_NOC_NARROW_BITS   (64U)
+#define APEX_SYS_NOC_U_PLANES      (2U)
+#define APEX_SYS_NOC_C_PLANES      (1U)
+#define APEX_SYS_NOC_VCS           (2U)
+#define APEX_SYS_NOC_STEER_MODE    (2U)
+#define APEX_SYS_NOC_AGG_BW_GBS    (192U)
 
 #endif // APEX_HYBRID_CFG_H

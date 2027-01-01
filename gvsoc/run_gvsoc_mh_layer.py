@@ -166,5 +166,27 @@ def main():
         tps4 = tps1 * 3.6
         print(f"        {name:<15} | {tot_p:>11,d} cyc   | {100.0*gemm_p/tot_p:5.1f}% | {tops_p:6.2f} T | {tot_d:>11,d} cyc   | {tps1:7.1f} / {tps4:7.1f}")
 
+    # v57 System-Level GVSoC Parity (Hierarchical pod_noc / system_noc / U:C planes / D2D_UCIE)
+    sys_cfg = cfg.get("system", {})
+    pod_cfg = cfg.get("pod", {})
+    noc_cfg = cfg.get("noc", {})
+    pn = noc_cfg.get("pod_noc", {}) if isinstance(noc_cfg.get("pod_noc"), dict) else {}
+    sn = noc_cfg.get("system_noc", {}) if isinstance(noc_cfg.get("system_noc"), dict) else {}
+    n_pods = int(sys_cfg.get("pod_rows", 1)) * int(sys_cfg.get("pod_cols", 1))
+    t_per_pod = int(pod_cfg.get("rows", 2)) * int(pod_cfg.get("cols", 2))
+    tot_tiles = n_pods * t_per_pod
+    pn_w = int(pn.get("wide_bits", noc_cfg.get("wide_bits", 512)))
+    pn_u, pn_c = max(1, int(pn.get("u_planes", 1))), max(0, int(pn.get("c_planes", 1)))
+    sn_w = int(sn.get("wide_bits", noc_cfg.get("pod_link_bits", pn_w)))
+    sn_u, sn_c = max(1, int(sn.get("u_planes", pn_u))), max(0, int(sn.get("c_planes", pn_c)))
+    link_typ = str(sys_cfg.get("pod_link_type", "ON_DIE_FLOONOC")).upper()
+    d2d_lat = int(sys_cfg.get("d2d_latency_cyc", 12)) if (link_typ == "D2D_UCIE" and n_pods > 1) else 2
+    sys_bw_gbs = float(sys_cfg.get("dram_bw_gbs", 256))
+    sn_c_bw = (sn_w / 8.0) * max(1, sn_c)
+    ar_cyc_per_layer = int(round((2 * d2d_lat) + (2 * 2048 * 2 * (n_pods - 1) / max(n_pods, 1)) / sn_c_bw)) if n_pods > 1 else 0
+    print(f"[GVSOC-SYS v57] {n_pods} Pods ({tot_tiles} Tiles, {tot_tiles * macs_c * 2 * freq_mhz / 1e6:.1f} TOPS) | DRAM={sys_cfg.get('dram_type', 'LP6')} ({sys_bw_gbs:.0f} GB/s)")
+    print(f"                Pod-NoC : {pn.get('topology', '2D_MESH')} | W={pn_w}b/N={pn.get('narrow_bits', 32)}b | U:{pn_u}/C:{pn_c} ({(pn_w/8)*(pn_u+pn_c):.0f} GB/s/edge) | Steer={pn.get('steering_mode', 'ASYMMETRIC_SPLIT')}")
+    print(f"                Sys-NoC : {sn.get('topology', '2D_MESH_HIER')} | W={sn_w}b/N={sn.get('narrow_bits', 64)}b | U:{sn_u}/C:{sn_c} ({(sn_w/8)*(sn_u+sn_c):.0f} GB/s/edge) | Link={link_typ} (AR={ar_cyc_per_layer}c/L)")
+
 if __name__ == "__main__":
     main()

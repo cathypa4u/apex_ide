@@ -9,23 +9,34 @@ Validates power-of-2 alignment, L1 TCDM BW budget, GEMM RTL / Block-DPE geometry
 """
 import os, sys
 
+def _parse_scalar(v: str):
+    v = v.strip().strip('"').strip("'")
+    if v.lower() == "true": return True
+    if v.lower() == "false": return False
+    if v.lower().startswith("0x"): return int(v, 16)
+    if v.isdigit(): return int(v)
+    return v
+
 def parse_simple_yaml(path):
-    cfg, section = {}, None
+    cfg = {}
+    stack = [(-1, cfg)]  # list of (indent, dict)
     with open(path, "r", encoding="utf-8") as f:
         for raw in f:
             line = raw.split("#", 1)[0].rstrip()
             if not line.strip(): continue
-            if not line.startswith(" ") and line.endswith(":"):
-                section = line[:-1].strip(); cfg[section] = {}
-            elif section and ":" in line:
-                k, v = line.strip().split(":", 1)
-                v = v.strip().strip('"').strip("'")
-                if v.lower() == "true": val = True
-                elif v.lower() == "false": val = False
-                elif v.lower().startswith("0x"): val = int(v, 16)
-                elif v.isdigit(): val = int(v)
-                else: val = v
-                cfg[section][k.strip()] = val
+            indent = len(line) - len(line.lstrip(" "))
+            while len(stack) > 1 and indent <= stack[-1][0]:
+                stack.pop()
+            parent = stack[-1][1]
+            stripped = line.strip()
+            if stripped.endswith(":"):
+                key = stripped[:-1].strip()
+                sub = {}
+                parent[key] = sub
+                stack.append((indent, sub))
+            elif ":" in stripped:
+                k, v = stripped.split(":", 1)
+                parent[k.strip()] = _parse_scalar(v)
     return cfg
 
 def is_pow2(n: int) -> bool:
@@ -351,6 +362,30 @@ def main():
     noc_edge_pls = int(noc_cfg.get("planes_per_pod_edge", 2 if noc_dual_pl else 1))
     noc_vcs      = int(noc_cfg.get("virtual_channels", 2))
 
+    # Hierarchical TeraNoC-style Pod NoC & System NoC (independent W/N bits, U/C planes, topology, steering)
+    pod_noc_cfg  = noc_cfg.get("pod_noc", {}) if isinstance(noc_cfg.get("pod_noc"), dict) else {}
+    sys_noc_cfg  = noc_cfg.get("system_noc", {}) if isinstance(noc_cfg.get("system_noc"), dict) else {}
+    _steer_id    = {"ASYMMETRIC_SPLIT": 0, "ADDR_INTERLEAVE": 1, "LOAD_BALANCE_RR": 2}
+    pn_topo      = str(pod_noc_cfg.get("topology", "2D_MESH")).upper()
+    pn_wide_w    = int(pod_noc_cfg.get("wide_bits", noc_wide_w))
+    pn_narrow_w  = int(pod_noc_cfg.get("narrow_bits", noc_narrow_w))
+    pn_u_planes  = max(1, int(pod_noc_cfg.get("u_planes", 1)))
+    pn_c_planes  = max(0, int(pod_noc_cfg.get("c_planes", 1 if noc_act_mc else 0)))
+    pn_vcs       = int(pod_noc_cfg.get("virtual_channels", noc_vcs))
+    pn_steer_str = str(pod_noc_cfg.get("steering_mode", "ASYMMETRIC_SPLIT")).upper()
+    pn_steer_id  = _steer_id.get(pn_steer_str, 0)
+    pn_agg_bw    = (pn_wide_w // 8) * (pn_u_planes + pn_c_planes)
+
+    sn_topo      = str(sys_noc_cfg.get("topology", noc_topo_str)).upper()
+    sn_wide_w    = int(sys_noc_cfg.get("wide_bits", noc_pod_lw))
+    sn_narrow_w  = int(sys_noc_cfg.get("narrow_bits", max(noc_narrow_w, 64)))
+    sn_u_planes  = max(1, int(sys_noc_cfg.get("u_planes", pn_u_planes)))
+    sn_c_planes  = max(0, int(sys_noc_cfg.get("c_planes", pn_c_planes)))
+    sn_vcs       = int(sys_noc_cfg.get("virtual_channels", noc_vcs))
+    sn_steer_str = str(sys_noc_cfg.get("steering_mode", "ADDR_INTERLEAVE")).upper()
+    sn_steer_id  = _steer_id.get(sn_steer_str, 1)
+    sn_agg_bw    = (sn_wide_w // 8) * (sn_u_planes + sn_c_planes)
+
     sv_pkg = f"""// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
 
@@ -383,6 +418,21 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_NOC_POD_LINK_BITS     = {noc_pod_lw};
   localparam int unsigned APEX_NOC_PLANES_PER_EDGE   = {noc_edge_pls};
   localparam int unsigned APEX_NOC_VCS               = {noc_vcs};
+  // Hierarchical TeraNoC-style Pod NoC & System NoC
+  localparam int unsigned APEX_POD_NOC_WIDE_BITS     = {pn_wide_w};
+  localparam int unsigned APEX_POD_NOC_NARROW_BITS   = {pn_narrow_w};
+  localparam int unsigned APEX_POD_NOC_U_PLANES      = {pn_u_planes};
+  localparam int unsigned APEX_POD_NOC_C_PLANES      = {pn_c_planes};
+  localparam int unsigned APEX_POD_NOC_VCS           = {pn_vcs};
+  localparam int unsigned APEX_POD_NOC_STEER_MODE    = {pn_steer_id};
+  localparam int unsigned APEX_POD_NOC_AGG_BW_GBS    = {pn_agg_bw};
+  localparam int unsigned APEX_SYS_NOC_WIDE_BITS     = {sn_wide_w};
+  localparam int unsigned APEX_SYS_NOC_NARROW_BITS   = {sn_narrow_w};
+  localparam int unsigned APEX_SYS_NOC_U_PLANES      = {sn_u_planes};
+  localparam int unsigned APEX_SYS_NOC_C_PLANES      = {sn_c_planes};
+  localparam int unsigned APEX_SYS_NOC_VCS           = {sn_vcs};
+  localparam int unsigned APEX_SYS_NOC_STEER_MODE    = {sn_steer_id};
+  localparam int unsigned APEX_SYS_NOC_AGG_BW_GBS    = {sn_agg_bw};
   localparam bit          APEX_PULP_CLUSTER_EN       = 1'b{1 if tile['pulp_cluster_enable'] else 0};
   localparam bit          APEX_RVV_CC_EN      = 1'b{rvv_cc_en};
 
@@ -659,6 +709,21 @@ endpackage
 #define APEX_NOC_POD_LINK_BITS     ({noc_pod_lw}U)
 #define APEX_NOC_PLANES_PER_EDGE   ({noc_edge_pls}U)
 #define APEX_NOC_VCS               ({noc_vcs}U)
+// v57 Hierarchical TeraNoC-style Pod NoC & System NoC
+#define APEX_POD_NOC_WIDE_BITS     ({pn_wide_w}U)
+#define APEX_POD_NOC_NARROW_BITS   ({pn_narrow_w}U)
+#define APEX_POD_NOC_U_PLANES      ({pn_u_planes}U)
+#define APEX_POD_NOC_C_PLANES      ({pn_c_planes}U)
+#define APEX_POD_NOC_VCS           ({pn_vcs}U)
+#define APEX_POD_NOC_STEER_MODE    ({pn_steer_id}U)
+#define APEX_POD_NOC_AGG_BW_GBS    ({pn_agg_bw}U)
+#define APEX_SYS_NOC_WIDE_BITS     ({sn_wide_w}U)
+#define APEX_SYS_NOC_NARROW_BITS   ({sn_narrow_w}U)
+#define APEX_SYS_NOC_U_PLANES      ({sn_u_planes}U)
+#define APEX_SYS_NOC_C_PLANES      ({sn_c_planes}U)
+#define APEX_SYS_NOC_VCS           ({sn_vcs}U)
+#define APEX_SYS_NOC_STEER_MODE    ({sn_steer_id}U)
+#define APEX_SYS_NOC_AGG_BW_GBS    ({sn_agg_bw}U)
 
 #endif // APEX_HYBRID_CFG_H
 """
@@ -666,7 +731,7 @@ endpackage
 
     os.makedirs("build", exist_ok=True)
     compiler_target = {
-        "schema": "apex_compiler_target_v52",
+        "schema": "apex_compiler_target_v57",
         "project": proj["name"],
         "target_freq_mhz": proj["target_freq_mhz"],
         "pod": {
@@ -684,6 +749,16 @@ endpackage
             "topology": noc_topo_str, "arch": noc_arch_str, "wide_bits": noc_wide_w, "narrow_bits": noc_narrow_w,
             "dual_plane": bool(noc_dual_pl), "wgt_plane_multicast": bool(noc_wgt_mc), "act_plane_multicast": bool(noc_act_mc),
             "pod_link_bits": noc_pod_lw, "planes_per_pod_edge": noc_edge_pls, "virtual_channels": noc_vcs,
+            "pod_noc": {
+                "topology": pn_topo, "wide_bits": pn_wide_w, "narrow_bits": pn_narrow_w,
+                "u_planes": pn_u_planes, "c_planes": pn_c_planes, "virtual_channels": pn_vcs,
+                "steering_mode": pn_steer_str, "agg_bw_gbs": pn_agg_bw,
+            },
+            "system_noc": {
+                "topology": sn_topo, "wide_bits": sn_wide_w, "narrow_bits": sn_narrow_w,
+                "u_planes": sn_u_planes, "c_planes": sn_c_planes, "virtual_channels": sn_vcs,
+                "steering_mode": sn_steer_str, "agg_bw_gbs": sn_agg_bw,
+            },
         },
         "upstream_ips": {k: bool(v) for k, v in up_cfg.items()} if up_cfg else {
             "cv32e40x": True, "spatz_vpu": True, "cvfpu": True, "common_cells": True,
