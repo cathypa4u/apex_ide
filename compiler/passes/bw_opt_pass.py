@@ -426,6 +426,116 @@ def compare_codecs_on_tensor(arr: np.ndarray, smooth_alpha: float = 0.5) -> list
     return rows
 
 
+def _synth_kv_calib_samples(
+    seq_len: int = 256,
+    num_heads: int = 8,
+    head_dim: int = 64,
+    seed: int = 2027,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Generate realistic heavy-tailed K (channel-outlier) & V (token-spike + sink) samples."""
+    rng = np.random.default_rng(seed)
+    k = rng.normal(0.0, 0.35, size=(seq_len, num_heads * head_dim)).astype(np.float32)
+    # K exhibits strong persistent per-channel outliers (motivates per-channel ZP-INT)
+    hot_ch = rng.choice(k.shape[1], size=max(1, k.shape[1] // 32), replace=False)
+    k[:, hot_ch] *= rng.uniform(5.0, 10.0, size=(1, hot_ch.size)).astype(np.float32)
+
+    v = rng.normal(0.0, 0.35, size=(seq_len, num_heads * head_dim)).astype(np.float32)
+    # V exhibits per-token dynamic spikes & attention-sink tokens (motivates per-token MXFP)
+    v[:4, :] *= 4.5
+    spike_tok = rng.choice(np.arange(4, seq_len), size=max(1, seq_len // 16), replace=False)
+    v[spike_tok, :] *= rng.uniform(3.0, 6.0, size=(spike_tok.size, 1)).astype(np.float32)
+    return k, v
+
+
+def calibrate_kv_cache(
+    policy: str,
+    target: dict[str, Any],
+    k_samples: np.ndarray | None = None,
+    v_samples: np.ndarray | None = None,
+    smooth_alpha: float = 0.5,
+) -> dict[str, Any]:
+    """Evaluate K (per-channel) and V (per-token) candidates and pick formats meeting POLICY_TARGETS."""
+    if k_samples is not None and v_samples is not None:
+        source = "user_provided_kv_calib"
+        k_arr, v_arr = k_samples.astype(np.float32), v_samples.astype(np.float32)
+    else:
+        source = "synthetic_heavy_tailed_kv_calib"
+        k_arr, v_arr = _synth_kv_calib_samples()
+
+    tgt = POLICY_TARGETS[policy]
+    # K is per-channel (transpose so last dim is tokens, grouped by BLK=64)
+    k_ch_view = np.ascontiguousarray(k_arr.T)
+    k_cands = ["ZP_INT4_B64", "MXFP4_6_HYB", "ZP_INT6", "MXFP8_E4M3", "BF16"]
+    v_cands = ["MXFP4_DENSE", "MXFP4_6_HYB", "MXFP6_E2M3", "MXFP8_E4M3", "BF16"]
+
+    def _select(arr: np.ndarray, cands: list[str], is_k: bool) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+        if policy == "bf16":
+            r = eval_joint_quant_codec(arr, "BF16", smooth_alpha=0.0)
+            return "BF16", r, [{"fmt": "BF16", "ratio": 1.0, "sqnr_db": r["sqnr_db"], "cosine_sim": r["cosine_sim"]}]
+        # K is slightly more sensitive to outliers than V in long-context attention
+        req_sqnr = tgt["min_sqnr_db"] + (1.0 if is_k else 0.0)
+        req_cos = tgt["min_cos"]
+        table: list[dict[str, Any]] = []
+        picked: tuple[str, dict[str, Any]] | None = None
+        for fmt in cands:
+            r0 = eval_joint_quant_codec(arr, fmt, smooth_alpha=0.0)
+            r1 = eval_joint_quant_codec(arr, fmt, smooth_alpha=smooth_alpha) if smooth_alpha > 0.0 else r0
+            best = r1 if r1["sqnr_db"] > r0["sqnr_db"] + 0.1 else r0
+            table.append({
+                "fmt": fmt,
+                "ratio": FMT_META[fmt]["ratio"],
+                "sqnr_db": best["sqnr_db"],
+                "cosine_sim": best["cosine_sim"],
+            })
+            if picked is None and best["sqnr_db"] >= req_sqnr and best["cosine_sim"] >= req_cos:
+                picked = (fmt, best)
+        if picked is None:
+            r_last = eval_joint_quant_codec(arr, "BF16", smooth_alpha=0.0)
+            picked = ("BF16", r_last)
+        return picked[0], picked[1], table
+
+    k_fmt, k_res, k_table = _select(k_ch_view, k_cands, is_k=True)
+    v_fmt, v_res, v_table = _select(v_arr, v_cands, is_k=False)
+
+    # Sink/Recent/Cold pyramid effective KV compression ratio from SSOT kv_compressor config
+    kv_cfg = target.get("kv_compressor", {}) if isinstance(target, dict) else {}
+    sink_p = int(kv_cfg.get("sink_pages", 4))
+    recent_p = int(kv_cfg.get("recent_pages", 8))
+    cold_p = int(kv_cfg.get("cold_age_pages", 24))
+    tot_p = max(1, sink_p + recent_p + cold_p)
+
+    avg_base_ratio = 0.5 * (FMT_META[k_fmt]["ratio"] + FMT_META[v_fmt]["ratio"])
+    if policy == "bf16":
+        pyramid_ratio = 1.0
+        tiers = {"sink": "BF16", "recent": "BF16", "cold": "BF16"}
+    elif policy == "high_acc":
+        pyramid_ratio = round(1.0 / ((sink_p / tot_p) / 1.94 + ((recent_p + cold_p) / tot_p) / avg_base_ratio), 2)
+        tiers = {"sink": "MXFP8_E4M3", "recent": f"K:{k_fmt}/V:{v_fmt}", "cold": f"K:{k_fmt}/V:{v_fmt}"}
+    else:
+        r_sink = FMT_META["MXFP8_E4M3"]["ratio"]
+        r_rec = FMT_META["MXFP6_E2M3"]["ratio"]
+        pyramid_ratio = round(1.0 / ((sink_p / tot_p) / r_sink + (recent_p / tot_p) / r_rec + (cold_p / tot_p) / avg_base_ratio), 2)
+        tiers = {"sink": "MXFP8_E4M3", "recent": "MXFP6_E2M3", "cold": f"K:{k_fmt}/V:{v_fmt}"}
+
+    return {
+        "source": source,
+        "k_axis": "per_channel_blk64",
+        "v_axis": "per_token_blk32",
+        "k_selected_fmt": k_fmt,
+        "k_sqnr_db": k_res["sqnr_db"],
+        "k_cosine_sim": k_res["cosine_sim"],
+        "v_selected_fmt": v_fmt,
+        "v_sqnr_db": v_res["sqnr_db"],
+        "v_cosine_sim": v_res["cosine_sim"],
+        "pyramid_pages": {"sink": sink_p, "recent": recent_p, "cold": cold_p},
+        "pyramid_tiers": tiers,
+        "effective_kv_ratio": pyramid_ratio,
+        "effective_kv_bits": round(16.0 / max(pyramid_ratio, 0.1), 2),
+        "k_candidates": k_table,
+        "v_candidates": v_table,
+    }
+
+
 def run_bw_opt_pass(
     graph: ApexGraph,
     target: dict[str, Any],
@@ -433,6 +543,7 @@ def run_bw_opt_pass(
     policy: str = "balanced",
     l2_base_addr: int = 0x81000000,
     smooth_alpha: float = 0.5,
+    kv_calib_path: pathlib.Path | None = None,
 ) -> dict[str, Any]:
     policy = policy.lower()
     if policy not in POLICY_TARGETS:
@@ -506,6 +617,13 @@ def run_bw_opt_pass(
     packed_path = out_dir / "weights_packed.bin"
     packed_path.write_bytes(bytes(packed_buf))
 
+    k_samp, v_samp = None, None
+    if kv_calib_path is not None and pathlib.Path(kv_calib_path).exists():
+        kv_npz = np.load(str(kv_calib_path))
+        if "K" in kv_npz and "V" in kv_npz:
+            k_samp, v_samp = kv_npz["K"], kv_npz["V"]
+    kv_calib = calibrate_kv_cache(policy, target, k_samples=k_samp, v_samples=v_samp, smooth_alpha=smooth_alpha)
+
     w_ratio = round(bf16_total / max(packed_total, 1), 2) if bf16_total > 0 else 1.0
     eff_bits = round(16.0 / max(w_ratio, 0.1), 2)
     kv_policy = KV_POLICY_BY_MODE[policy]
@@ -515,7 +633,15 @@ def run_bw_opt_pass(
         "policy": policy,
         "target": POLICY_TARGETS[policy],
         "kv_policy": kv_policy,
-        "quant_methods": ["JOINT_MXFP_LUT_CALIB", "AWQ_SALIENCE_TOP1PCT", f"SMOOTHQUANT_ALPHA_{smooth_alpha}"],
+        "kv_calibration": kv_calib,
+        "quant_methods": [
+            "JOINT_MXFP_LUT_CALIB",
+            "AWQ_SALIENCE_TOP1PCT",
+            "CH_OUTLIER_MIX_1PCT_5PCT",
+            "BLK_MSE_HYB_4B_6B_20PCT",
+            "KV_SAMPLE_CALIB_PER_CH_K_PER_TOK_V",
+            f"SMOOTHQUANT_ALPHA_{smooth_alpha}",
+        ],
         "avg_sqnr_db": round(sum(sqnr_list) / len(sqnr_list), 2) if sqnr_list else 0.0,
         "min_cosine_sim": round(min(cos_list), 6) if cos_list else 1.0,
         "bf16_total_bytes": bf16_total,

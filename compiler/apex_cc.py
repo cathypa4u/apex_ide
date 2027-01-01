@@ -220,8 +220,9 @@ def cmd_compile(args: argparse.Namespace) -> None:
     model_dict, inits = load_onnx_model(model_path)
     graph = build_apex_graph(model_dict, inits)
 
-    # Pass 2: Integrated Sensitivity-Aware BW Optimization
-    bw_report = run_bw_opt_pass(graph, target, out_dir, policy=args.policy)
+    # Pass 2: Integrated Sensitivity-Aware BW Optimization (Weight + KV Sample Calibration)
+    kv_calib_p = pathlib.Path(args.kv_calib) if args.kv_calib else None
+    bw_report = run_bw_opt_pass(graph, target, out_dir, policy=args.policy, kv_calib_path=kv_calib_p)
 
     # Pass 3: SSOT Tile / Pod / NoC Partition & MLIR Emission
     mlir_path = out_dir / "model.mlir"
@@ -263,6 +264,9 @@ def cmd_compile(args: argparse.Namespace) -> None:
     print(f" [APEX-CC COMPILE DONE] {model_path.name} -> {out_dir}")
     print(f"   Target       : {target.get('project')} ({part_report['num_pods']} Pod / {part_report['total_tiles']} Tiles, NoC={part_report['noc_arch']})")
     print(f"   BW-Opt Pass  : policy={bw_report['policy']} | KV={bw_report['kv_policy']} | W-Ratio={bw_report['effective_weight_ratio']}x | xDMA Out={bw_report['xdma_max_internal_out_gbs']} GB/s ({bw_report['port_b_utilization_pct']}% of Port B)")
+    kvc = bw_report.get("kv_calibration", {})
+    if kvc:
+        print(f"   KV Calib     : K={kvc['k_selected_fmt']} ({kvc['k_sqnr_db']}dB) | V={kvc['v_selected_fmt']} ({kvc['v_sqnr_db']}dB) | Pyramid={kvc['effective_kv_ratio']}x ({kvc['effective_kv_bits']}b) [{kvc['source']}]")
     print(f"   Weights Bin  : {bw_report['packed_bin']} ({bw_report['packed_total_bytes']:,} B / BF16 {bw_report['bf16_total_bytes']:,} B)")
     if rtl_sim:
         print(f"   RTL Co-Sim   : {rtl_sim.get('status')} | Naive={rtl_sim.get('cyc_naive')}c -> Opt={rtl_sim.get('cyc_opt')}c ({rtl_sim.get('opt_speedup_vs_naive')}x) | DecOpt={rtl_sim.get('cyc_dec_opt')}c ({rtl_sim.get('dec_speedup_vs_naive')}x)")
@@ -286,6 +290,7 @@ def main() -> None:
     p_cmp.add_argument("model")
     p_cmp.add_argument("--target", default=str(REPO_ROOT / "build" / "apex_compiler_target.json"))
     p_cmp.add_argument("--policy", choices=["bf16", "high_acc", "balanced", "max_bw", "auto"], default="balanced")
+    p_cmp.add_argument("--kv-calib", default=None, help="Optional .npz containing real K and V calibration tensors")
     p_cmp.add_argument("--out", default=None)
     p_cmp.add_argument("--build-fw", action="store_true", help="Cross-compile RV32IMC bare-metal firmware")
     p_cmp.add_argument("--sim-rtl", action="store_true", help="Run compiled firmware on Verilator Dual-CV32E40X RTL")
