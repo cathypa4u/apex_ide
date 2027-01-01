@@ -131,12 +131,14 @@ make verify-ssot
 
 ---
 
-### 4.4 v52 시스템 통합 검증 (FlooGen / Pod Sequencer / DRAM Timing)
+### 4.4 v52 시스템 통합 검증 (실제 Upstream FlooGen / Bypass #1 / CVA6 포트 / DRAMsim3)
 | 테스트 / 툴 | 결과 | 핵심 지표 |
 | :--- | :---: | :--- |
-| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **FlooGen YAML/Pkg/RDL** + `D2D_UCIE` 프리셋 |
+| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **실제 FlooGen 0.9.0 CLI** (`rtl/generated/floogen/floo_apex_noc.sv`, `floo_apex_noc_pkg.sv`, `apex_addrmap.rdl`) |
+| `make apex-cc-demo` | **PASS** | **Bypass #1 (`byp1_in_flight` + `act_stat_cyc * 3 // 2 = 24` beat)** 수정 완료:<br>• `custom_mlp_3layer`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`)<br>• `llama_gqa_block`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Overlp `69.6%`, Conflicts `309→217`) |
+| `apex_system_top_gen.sv` | **PASS** | `.cmd_valid_i(1'b0)` tie-off 및 `coll_out_unused` 제거, **실제 Host/CVA6 및 Collective 포트 노출** (`third_party/cva6` 클론 완료) |
 | `make sim-pod-seq` | **PASS** | 4-Layer / 4-Pod 단일 Host Kick, `4 Collective Syncs`, **`28 cyc`** |
-| `make sim-dram-timing` | **PASS** | Weight Seq: **`LP6 211.0 GB/s (82.4%)`**, **`HBM3E 228.9 GB/s (89.4%)`**<br>KV Stride: `LP6 16.7 GB/s (6.5%)`, `HBM3E 22.5 GB/s (8.8%)` |
+| `make sim-dramsim3` | **PASS** | 실제 upstream **`libdramsim3.so`** 연동:<br>• `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**<br>• `LPDDR4_8Gb_x16_2400`: Weight Seq `9.14 GB/s (47.4%)`, KV Stride `9.43 GB/s (48.9%)` |
 | `apex_rt_sync_wfe()` | **OK** | MAGIA Event-Unit WFE 슬립 대기 지원 (`APEX_RT_USE_WFE=1`) |
 
 ---
@@ -150,10 +152,10 @@ make verify-ssot
 
 ```bash
 make verify-ssot                                    # 전체 Tile/Pod/System/NoC/FlooGen SSOT + 11/11 IP 검증
-make gen-floogen CFG=configs/system_4pod_hbm_1024g.yaml # FlooGen YAML / AddrMap Pkg / SystemRDL 생성
+make gen-floogen CFG=configs/system_4pod_hbm_1024g.yaml # 실제 FlooGen 0.9.0 CLI -> rtl/generated/floogen/*
 make sim-pod-seq                                    # System Top Hardware Pod Sequencer 검증
-make sim-dram-timing                                # LPDDR5X_LP6 vs HBM3E DRAM 타이밍 효율 분석
-make apex-cc-demo                                   # 바이너리 .onnx 2종 컴파일(내장 BW-Opt) + RV32 FW + RTL 실행
+make sim-dramsim3                                   # 실제 upstream DRAMsim3 (libdramsim3.so) 타이밍 평가
+make apex-cc-demo                                   # 바이너리 .onnx 2종 컴파일(내장 BW-Opt + Bypass #1) + RV32 FW + RTL 실행
 make compile-onnx ONNX=my_model.onnx POLICY=balanced # 임의의 ONNX 모델 컴파일 & 실행
 make sim-gemm-dpe                                   # Unified 8u×4u DPE 검증
 make sim-xdma-axi4                                  # xDMA + Fixed-Fast Decompressor 검증

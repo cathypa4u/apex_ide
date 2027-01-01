@@ -350,10 +350,12 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
     # Pass 2: Stream Bypass Promotion (Strict Producer/Consumer Pairing — Deadlock-Free!)
     bypass_edges = set()
     for op in ops:
-        # Bypass #1: 1:1 xdma_load -> matmul operand B (ONLY when beats >= k_slices * 8!)
+        # Bypass #1: 1:1 xdma_load -> matmul operand B
+        # Fixed-Fast 3:4 gearbox + 2:1 512b->1024b packer: 24 in beats -> 32 out -> 16 wide beats (ACT_STAT_CYC=16)!
         if has_byp1 and op.op_kind == "apex.matmul" and len(op.operands) == 2:
             p_b = prod.get(op.operands[1])
-            req_beats = op.attrs.get("k_slices", 4) * 8
+            act_stat_cyc = int(target.get("gemm_dpe", {}).get("act_stat_cyc", 16))
+            req_beats = op.attrs.get("k_slices", 4) * ((act_stat_cyc * 3) // 2)
             if p_b and p_b.op_kind == "apex.xdma_load" and use_cnt.get(p_b.res, 0) == 1 and p_b.attrs.get("beats", 16) >= req_beats:
                 op.byp_b = 1
                 p_b.byp_dst = 1
@@ -414,6 +416,7 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
         return max(ts)
 
     xdma_in_flight = 0
+    byp1_in_flight = 0
     vpu_credit_q: List[str] = []
     sched: List[OpNode] = []
     while remaining:
@@ -440,9 +443,12 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             # 0: VPU/RVV ops that unblock a waiting matmul (run immediately in parallel)
             if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc") and unblocks_matmul(op):
                 return (0, 0, 0, dr, -crit_depth.get(op.res, 1))
-            # 1: xdma_load while in-flight xdma loads < 2 (2-ahead prefetch into disjoint weight banks)
-            if op.op_kind == "apex.xdma_load" and xdma_in_flight < 2:
-                return (1, 0, 0, stall, xdma_cons_idx[op.res])
+            # 1: Strictly serialize Bypass #1 (single shared u_byp1_fifo); allow 2-ahead only for disjoint TCDM loads
+            if op.op_kind == "apex.xdma_load":
+                if op.byp_dst == 1 and byp1_in_flight >= 1:
+                    return (5, 0, 0, stall, xdma_cons_idx[op.res])
+                if xdma_in_flight < 2:
+                    return (1, 0, 0, stall, xdma_cons_idx[op.res])
             # 3: Ready matmul (zero-stall GEMMs first, keep VPU credits FIFO-ordered, then critical-path depth)
             if op.op_kind == "apex.matmul":
                 consumes_newer_vpu = any((a in vpu_credit_q and a != oldest_vpu) for a in op.operands)
@@ -462,11 +468,15 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             for a in pick.operands:
                 if a in vpu_credit_q:
                     vpu_credit_q.remove(a)
+            if pick.byp_b == 1 and byp1_in_flight > 0:
+                byp1_in_flight -= 1
         elif pick.op_kind in ("apex.xdma_load", "apex.xdma_store"):
             dur = pick.attrs.get("beats", 16) + 18
             fu_free[FU_XDMA] = st + dur
             est_comp_done[pick.res] = st + dur
             est_done[pick.res] = st + dur
+            if pick.op_kind == "apex.xdma_load" and pick.byp_dst == 1:
+                byp1_in_flight += 1
         elif pick.op_kind == "apex.vpu_epilogue":
             dur = pick.attrs.get("beats", 8) + 10
             fu_free[FU_VPU] = st + dur

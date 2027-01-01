@@ -107,10 +107,13 @@ sim-pod-seq:
 		rtl/ctrl/apex_system_pod_sequencer.sv bench/ctrl/tb_system_pod_sequencer.cpp
 	./obj_dir_pod_seq/Vapex_system_pod_sequencer
 
-sim-dram-timing:
+sim-dramsim3:
 	@mkdir -p build
-	g++ -O2 -std=c++17 bench/mesh/tb_dram_timing_eval.cpp -o build/tb_dram_timing_eval
-	./build/tb_dram_timing_eval
+	g++ -O2 -std=c++17 -Ithird_party/DRAMsim3/src bench/mesh/tb_dramsim3_eval.cpp \
+		-Lthird_party/DRAMsim3 -Wl,-rpath,$(CURDIR)/third_party/DRAMsim3 -ldramsim3 -o build/tb_dramsim3_eval
+	./build/tb_dramsim3_eval
+
+sim-dram-timing: sim-dramsim3
 
 validate-cfg-all:
 	@for c in arch_spec.yaml configs/tile_16tops_dpe_8x4x32x8.yaml configs/tile_32tops_dpe_16x4x32x8.yaml configs/tile_custom_dpe_4x2x32x4.yaml configs/tile_16tops_dpe_ventaglio.yaml configs/tile_16tops_dpe_kv_tier2.yaml configs/system_1pod_lp6_256g.yaml configs/system_2pod_hbm_512g.yaml configs/system_4pod_hbm_1024g.yaml; do \

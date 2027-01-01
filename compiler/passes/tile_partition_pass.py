@@ -67,11 +67,12 @@ def run_tile_partition_pass(
             l2_addr = wt.l2_offset if (wt and wt.l2_offset) else (0x81000000 + w_idx * 0x2000)
             w_sym = f"w{w_idx}"
             o_sym = f"t{op_idx}"
-            k_sl = _clamp_k_slices(nd.k)
+            k_sl = 1
             m_t = min(64, max(16, nd.m))
             n_t = min(128, max(32, nd.n))
-            # Safe 16-beat xDMA chunking avoids hoisting 2x concurrent Bypass #1 producers ahead of 1 consumer
-            dma_beats = 16
+            # Fixed-Fast 3:4 gearbox + 2:1 512b->1024b packer: 24 in beats -> 32 out -> 16 wide beats (ACT_STAT_CYC=16)!
+            act_stat_cyc = int(target.get("gemm_dpe", {}).get("act_stat_cyc", 16))
+            dma_beats = k_sl * ((act_stat_cyc * 3) // 2)
             mlir_lines.append(
                 f"    %{w_sym} = apex.xdma_load {{l2_addr = 0x{l2_addr:08X} : i64, beats = {dma_beats} : i32, fmt = {fmt_id} : i32}} ()"
             )

@@ -125,17 +125,23 @@ flowchart LR
 
 ---
 
-## 6. v52 시스템 확장 (FlooGen / DRAMSim / HeMAiA / Pod Sequencer)
+## 6. v52 시스템 확장 (실제 Upstream FlooGen / DRAMsim3 / CVA6 / Bypass #1)
 
-1. **FlooNoC `FlooGen` 3단계 연동:**
-   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — SSOT → `build/apex_noc_floogen.yml`, `floo_apex_noc_pkg.sv`, `floo_addrmap.rdl`.
+1. **실제 `FlooNoC` (`FlooGen 0.9.0`) CLI 연동:**
+   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — Fallback 에미터 제거, 실제 upstream `floogen 0.9.0` CLI로 [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv) (24 KB), [floo_apex_noc_pkg.sv](../rtl/generated/floogen/floo_apex_noc_pkg.sv) (9.6 KB), [apex_addrmap.rdl](../rtl/generated/floogen/apex_addrmap.rdl) 생성.
    - Stage 2: [apex_floo_axi4_chimney_wrap.sv](../rtl/mesh/apex_floo_axi4_chimney_wrap.sv) — Weight Unicast (`EnMulticast=0`) / Act·Collective Multicast (`EnMulticast=1`) 표준 AXI4 Chimney 브리지.
-   - Stage 3: [apex_dram_timing_sim.h](../bench/mesh/apex_dram_timing_sim.h) (`make sim-dram-timing`) — **LPDDR5X_LP6 `211.0 GB/s (82.4%)`**, **HBM3E `228.9 GB/s (89.4%)`** (Weight Seq) vs `16.7 / 22.5 GB/s` (비연속 2KB KV Stride).
-2. **HeMAiA / SNAX / MAGIA 개선 반영:**
+   - Stage 3: [tb_dramsim3_eval.cpp](../bench/mesh/tb_dramsim3_eval.cpp) (`make sim-dramsim3`) — 실제 upstream `third_party/DRAMsim3/libdramsim3.so` 링크 검증:
+     - `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**.
+     - `LPDDR4_8Gb_x16_2400`: Weight Seq `9.14 GB/s (47.4%)`, KV Stride `9.43 GB/s (48.9%)`.
+2. **HeMAiA / SNAX / MAGIA 개선 및 Bypass #1 완료:**
    - **xDMA 인라인 Collective Offload:** [apex_xdma_collective_unit.sv](../rtl/mesh/apex_xdma_collective_unit.sv) (Multicast / INT32 AllReduce).
    - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`).
    - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `apex_rt_sync_wfe()` (`APEX_RT_USE_WFE=1`).
-   - **Bypass #1 참고:** `apex_mlir_opt.py`가 단일 FIFO에 2개 이상의 `byp_dst=1` 프로듀서를 선행 호이스팅할 때 Dual-CV32E40X TB의 `u_byp1_fifo`에서 데드락이 발생하므로, 현재 `tile_partition_pass.py`는 안전한 16-beat 청킹을 유지하며 향후 `apex_mlir_opt.py` 내부 직렬화 패스로 이관 예정.
-3. **System Top Host CPU & Hardware Pod Sequencer:**
+   - **Bypass #1 (`xDMA → GEMM B`) 수정 및 실측 PASS:**
+     - [apex_mlir_opt.py](../compiler/apex_mlir_opt.py)에 `byp1_in_flight` 직렬화 추가 및 [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)와 함께 SSOT `act_stat_cyc * 3 // 2` (`24` input beats → `32` `512b` → `16` `1024b` wide beats = `ACT_STAT_CYC=16`) 계약 반영.
+     - `custom_mlp_3layer.onnx`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`).
+     - `llama_gqa_block.onnx`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Overlp `69.6%`, Conflicts `309 → 217`).
+3. **System Top Host CPU (`CVA6`) & Hardware Pod Sequencer (tie-off 제거):**
    - `system.host_cpu: CV64A6 | CV32E40X | NONE`, `pod.scheduler: HW_POD_SEQUENCER`.
+   - `third_party/cva6` (`openhwgroup/cva6`) 클론 완료. [apex_system_top_gen.sv](../rtl/generated/apex_system_top_gen.sv)에서 `.cmd_valid_i(1'b0)` tie-off와 `coll_out_unused`를 제거하고 실제 `host_cmd_*` / `host_coll_*` / `host_irq_done_o` / `host_perf_*` 포트를 외부로 노출.
    - [apex_system_pod_sequencer.sv](../rtl/ctrl/apex_system_pod_sequencer.sv) (`make sim-pod-seq`): **단일 Host Kick으로 4개 Pod × 4 Layer + Collective Sync + D2D Barrier를 `28 cyc`에 완료 (PASS)**.
