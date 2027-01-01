@@ -1,6 +1,6 @@
 {
-  "cfg": "arch_spec.yaml",
-  "project": "apex_tile_32tops_dpe_16x4x32x8",
+  "cfg": "configs/system_1pod_lp6_256g.yaml",
+  "project": "apex_sys_1pod_lp6_256g",
   "version": "51.0.0",
   "freq_mhz": 1000,
   "tile_tops": 32.77,
@@ -22,7 +22,27 @@
     "act_plane_multicast": true,
     "pod_link_bits": 512,
     "planes_per_pod_edge": 2,
-    "virtual_channels": 2
+    "virtual_channels": 2,
+    "pod_intra_arch": "SYNC_XBAR",
+    "interpod_cdc_en": true,
+    "remapper_en": true,
+    "remapper_group_size": 4,
+    "dram_addr_remap_mode": "STRIPE_1KB",
+    "auto_interleave": {
+      "group_size": 4,
+      "num_groups": 1,
+      "wide_bits": 512,
+      "narrow_bits": 32,
+      "beat_bytes": 64,
+      "ilv_bit": 6,
+      "narrow_byte_off": 2,
+      "dram_channels": 4,
+      "ch_bits": 2,
+      "remapper_group_size_eff": 4,
+      "remapper_interleaved": false,
+      "dram_addr_remap_mode": "STRIPE_1KB",
+      "dram_addr_remap_mode_id": 3
+    }
   },
   "generated_rtl": [
     "rtl/generated/apex_hybrid_cfg_pkg.sv",

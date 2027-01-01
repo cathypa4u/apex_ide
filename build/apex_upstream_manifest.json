@@ -1,6 +1,6 @@
 {
-  "cfg": "arch_spec.yaml",
-  "project": "apex_tile_32tops_dpe_16x4x32x8",
+  "cfg": "configs/system_1pod_lp6_256g.yaml",
+  "project": "apex_sys_1pod_lp6_256g",
   "upstream_ips": [
     {
       "key": "cv32e40x",

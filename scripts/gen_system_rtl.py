@@ -561,7 +561,46 @@ def main():
         "pod_link_bits": int(noc_cfg.get("pod_link_bits", noc_cfg.get("wide_bits", 512))),
         "planes_per_pod_edge": int(noc_cfg.get("planes_per_pod_edge", 2)),
         "virtual_channels": int(noc_cfg.get("virtual_channels", 2)),
+        # TeraNoC-inherited config freedom
+        "pod_intra_arch": str(noc_cfg.get("pod_intra_arch", "SYNC_XBAR")).upper(),
+        "interpod_cdc_en": bool(noc_cfg.get("interpod_cdc_en", True)),
+        "remapper_en": bool(noc_cfg.get("remapper_en", True)),
+        "remapper_group_size": int(noc_cfg.get("remapper_group_size", pod_rows * pod_cols)),
+        "dram_addr_remap_mode": str(noc_cfg.get("dram_addr_remap_mode", "STRIPE_1KB")).upper(),
     }
+
+    # Auto-derive scrambling & interleaving parameters from NoC geometry (group size, num groups, wb/nb, dram_ch)
+    import math
+    n_pods = sys_pod_rows * sys_pod_cols
+    tiles_per_pod = pod_rows * pod_cols
+    dram_ch = max(1, int(sys_cfg.get("dram_channels", int(pod_cfg.get("dram_channels", 1)) * n_pods)))
+    beat_bytes = max(4, noc["wide_bits"] // 8)
+    ilv_bit = int(math.log2(beat_bytes)) if (beat_bytes & (beat_bytes - 1)) == 0 else int(math.ceil(math.log2(beat_bytes)))
+    ch_bits = max(1, int(math.ceil(math.log2(max(2, dram_ch))))) if dram_ch > 1 else 0
+    raw_grp = max(1, min(noc["remapper_group_size"], n_pods * tiles_per_pod))
+    eff_grp = 1 << (raw_grp.bit_length() - 1)  # Largest power-of-2 <= raw_grp (required by TeraNoC floo_remapper)
+    remap_mode_map = {"BYPASS": 0, "STRIPE_64B": 1, "STRIPE_256B": 2, "STRIPE_1KB": 3, "XOR_HASH": 4}
+    remap_mode_id = remap_mode_map.get(noc["dram_addr_remap_mode"], 3)
+    # Auto-enable interleaved TeraNoC remapping when multiple groups share wide links
+    remapper_interleaved = (n_pods > 1) and (eff_grp >= 2)
+    # Narrow/wide bank-offset scrambling derived from narrow_bits (control/scalar granularity)
+    narrow_byte_off = max(2, int(math.ceil(math.log2(max(4, noc["narrow_bits"] // 8)))))
+    auto_interleave = {
+        "group_size": tiles_per_pod,
+        "num_groups": n_pods,
+        "wide_bits": noc["wide_bits"],
+        "narrow_bits": noc["narrow_bits"],
+        "beat_bytes": beat_bytes,
+        "ilv_bit": ilv_bit,
+        "narrow_byte_off": narrow_byte_off,
+        "dram_channels": dram_ch,
+        "ch_bits": ch_bits,
+        "remapper_group_size_eff": eff_grp,
+        "remapper_interleaved": remapper_interleaved,
+        "dram_addr_remap_mode": noc["dram_addr_remap_mode"],
+        "dram_addr_remap_mode_id": remap_mode_id,
+    }
+    noc["auto_interleave"] = auto_interleave
 
     assert pod_rows >= 1 and pod_cols >= 1, "Invalid pod dimensions"
     assert sys_pod_rows >= 1 and sys_pod_cols >= 1, "Invalid system pod dimensions"
@@ -577,10 +616,29 @@ def main():
     pathlib.Path("rtl/generated/apex_pod_top_gen.sv").write_text(
         emit_pod_top_sv(cfg_path, proj, pod_rows, pod_cols, noc), encoding="utf-8"
     )
-    pathlib.Path("rtl/generated/apex_system_top_gen.sv").write_text(
-        emit_system_top_sv(cfg_path, proj, pod_rows, pod_cols, sys_pod_rows, sys_pod_cols, sys_dram_typ, sys_dram_bw, noc),
-        encoding="utf-8",
+    sys_sv = emit_system_top_sv(cfg_path, proj, pod_rows, pod_cols, sys_pod_rows, sys_pod_cols, sys_dram_typ, sys_dram_bw, noc)
+    teranoc_hdr = (
+        f"// TeraNoC Config Freedom & Auto-Derived Interleaving/Scrambling:\n"
+        f"//   pod_intra_arch={noc['pod_intra_arch']} | interpod_cdc_en={int(noc['interpod_cdc_en'])} | "
+        f"remapper_en={int(noc['remapper_en'])} (GroupSize={eff_grp}, Interleaved={int(remapper_interleaved)})\n"
+        f"//   dram_remap={noc['dram_addr_remap_mode']} (mode={remap_mode_id}) | "
+        f"ILV_BIT={ilv_bit} ({beat_bytes}B) | NarrowOff={narrow_byte_off} | DRAM_CH={dram_ch} (CH_BITS={ch_bits})\n"
+        f"  parameter int unsigned APEX_POD_INTRA_SYNC_XBAR = {1 if noc['pod_intra_arch'] == 'SYNC_XBAR' else 0},\n"
+        f"  parameter int unsigned APEX_INTERPOD_CDC_EN     = {1 if noc['interpod_cdc_en'] else 0},\n"
+        f"  parameter int unsigned APEX_REMAPPER_EN         = {1 if noc['remapper_en'] else 0},\n"
+        f"  parameter int unsigned APEX_REMAPPER_GROUP_SIZE = {eff_grp},\n"
+        f"  parameter int unsigned APEX_REMAPPER_INTLV      = {1 if remapper_interleaved else 0},\n"
+        f"  parameter int unsigned APEX_DRAM_REMAP_MODE     = {remap_mode_id},\n"
+        f"  parameter int unsigned APEX_ILV_BIT             = {ilv_bit},\n"
+        f"  parameter int unsigned APEX_NARROW_BYTE_OFF     = {narrow_byte_off},\n"
+        f"  parameter int unsigned APEX_DRAM_CH_BITS        = {ch_bits},\n"
     )
+    sys_sv = sys_sv.replace(
+        f"  parameter int unsigned DATA_W        = {noc['wide_bits']}\n",
+        teranoc_hdr + f"  parameter int unsigned DATA_W        = {noc['wide_bits']}\n",
+        1,
+    )
+    pathlib.Path("rtl/generated/apex_system_top_gen.sv").write_text(sys_sv, encoding="utf-8")
 
     # Build Upstream IP Manifest
     manifest = []
@@ -606,8 +664,6 @@ def main():
     # Compute System Summary
     dpe_macs = int(gemm.get("dpe_blocks", 16)) * int(gemm.get("dpe_in_row", 4)) * int(gemm.get("dpe_dp_len", 32)) * int(gemm.get("dpe_out_col", 8))
     tile_tops = (dpe_macs * 2 * int(proj["target_freq_mhz"])) / 1e6
-    n_pods = sys_pod_rows * sys_pod_cols
-    tiles_per_pod = pod_rows * pod_cols
     total_tiles = n_pods * tiles_per_pod
     total_tops = tile_tops * total_tiles
     total_l1_mb = (total_tiles * int(tcdm["total_kb"])) / 1024.0
@@ -636,12 +692,19 @@ def main():
     }
     pathlib.Path("build/apex_system_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    # Emit unified system flist
+    # Emit unified system flist (including TeraNoC remapper & CDC links when enabled)
     sys_flist = [
         "// AUTO-GENERATED SSOT System RTL Filelist",
         "rtl/generated/apex_hybrid_cfg_pkg.sv",
         "rtl/mesh/apex_floo_noc_2x2_wide.sv",
         "rtl/mesh/apex_fractal_sync_tree.sv",
+        "rtl/mesh/apex_dram_addr_remapper.sv",
+    ]
+    if noc["interpod_cdc_en"]:
+        sys_flist.append("rtl/mesh/apex_pod_cdc_link.sv")
+    if noc["remapper_en"]:
+        sys_flist.append("third_party/TeraNoC/hardware/src/floo_remapper.sv")
+    sys_flist += [
         "rtl/generated/apex_noc_pod_gen.sv",
         "rtl/generated/apex_pod_top_gen.sv",
         "rtl/generated/apex_system_top_gen.sv",
@@ -651,6 +714,7 @@ def main():
     present_cnt = sum(1 for m in manifest if m["present_on_disk"])
     print(f"[SSOT-SYS] {cfg_path} -> {sys_pod_rows}x{sys_pod_cols} Pods ({total_tiles} Tiles, {total_tops:.2f} TOPS, {total_l1_mb:.1f} MB L1, {sys_dram_typ} {sys_dram_bw} GB/s)")
     print(f"           NoC      : {noc['topology']} / {noc['arch']} (W={noc['wide_bits']}b, WgtMC={int(noc['wgt_plane_multicast'])}, ActMC={int(noc['act_plane_multicast'])})")
+    print(f"           TeraNoC  : Pod={noc['pod_intra_arch']} | CDC={int(noc['interpod_cdc_en'])} | Remap={int(noc['remapper_en'])}(grp={eff_grp},intlv={int(remapper_interleaved)}) | DRAM={noc['dram_addr_remap_mode']}(ILV_BIT={ilv_bit},CH_BITS={ch_bits})")
     print(f"           Upstream : {present_cnt}/{len(manifest)} IPs verified on disk -> build/apex_upstream_manifest.json")
     print(f"           RTL Gen  : apex_noc_pod_gen.sv, apex_pod_top_gen.sv, apex_system_top_gen.sv")
 

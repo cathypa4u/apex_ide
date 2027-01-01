@@ -152,6 +152,31 @@ module apex_soc_full_top
 
   // DRAM channel address aperture split inside FlooGen addr map (256MB/ch)
   // Tile t sends beat b to channel (t ^ b) % 4 so all 4 LP6 channels saturate!
+  logic [3:0][47:0] tile_sw_addr, tile_remapped_addr;
+  logic [3:0][1:0]  tile_remapped_ch;
+  logic [2:0]       remap_mode;
+  assign remap_mode = (cfg_tx_beats >= 16'd16) ? 3'd3 : 3'd1; // STRIPE_1KB for 1KB bursts, STRIPE_64B otherwise
+
+  for (genvar gy = 0; gy < 2; gy++) begin : gen_tile_remap_y
+    for (genvar gx = 0; gx < 2; gx++) begin : gen_tile_remap_x
+      localparam int IDX = gy * 2 + gx;
+      // Pure contiguous SW address (no manual channel-bit placement in tile!)
+      assign tile_sw_addr[IDX] = 48'h0000_8000_0000 + (48'(IDX) << 18) + (48'(tile_sent_q[IDX]) << 6);
+
+      apex_dram_addr_remapper #(
+        .ADDR_W     ( 48               ),
+        .NUM_CH     ( 4                ),
+        .CH_MSB_OFF ( 28               ),
+        .DRAM_BASE  ( 48'h0000_8000_0000 )
+      ) u_tile_dram_remap (
+        .cfg_mode_i ( remap_mode              ),
+        .addr_i     ( tile_sw_addr[IDX]       ),
+        .addr_o     ( tile_remapped_addr[IDX] ),
+        .ch_sel_o   ( tile_remapped_ch[IDX]   )
+      );
+    end
+  end
+
   always_comb begin
     n_in_req  = '0;
     w_in_req  = '0;
@@ -162,9 +187,8 @@ module apex_soc_full_top
     for (int y = 0; y < 2; y++) begin
       for (int x = 0; x < 2; x++) begin
         int idx = y * 2 + x;
-        int ch  = (idx + int'(tile_sent_q[idx][5:4])) & 3;
         w_in_req[y][x].ar_valid = tile_busy_q[idx] && (tile_sent_q[idx] < cfg_tx_beats);
-        w_in_req[y][x].ar.addr  = 48'h0000_8000_0000 + (48'(ch) << 28) + (48'(idx) << 18) + (48'(tile_sent_q[idx]) << 6);
+        w_in_req[y][x].ar.addr  = tile_remapped_addr[idx];
         w_in_req[y][x].ar.id    = tile_sent_q[idx][8:4];
         w_in_req[y][x].ar.len   = (cfg_tx_beats >= 16'd16) ? 8'd15 : 8'd0;
         w_in_req[y][x].ar.size  = 3'd6;   // 64B (512b)

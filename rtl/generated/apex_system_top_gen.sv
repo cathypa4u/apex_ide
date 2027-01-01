@@ -14,6 +14,18 @@ module apex_system_top_gen
   parameter int unsigned POD_ROWS      = 2,
   parameter int unsigned POD_COLS      = 2,
   parameter int unsigned TILES_PER_POD = POD_ROWS * POD_COLS,
+// TeraNoC Config Freedom & Auto-Derived Interleaving/Scrambling:
+//   pod_intra_arch=SYNC_XBAR | interpod_cdc_en=1 | remapper_en=1 (GroupSize=4, Interleaved=0)
+//   dram_remap=STRIPE_1KB (mode=3) | ILV_BIT=6 (64B) | NarrowOff=2 | DRAM_CH=4 (CH_BITS=2)
+  parameter int unsigned APEX_POD_INTRA_SYNC_XBAR = 1,
+  parameter int unsigned APEX_INTERPOD_CDC_EN     = 1,
+  parameter int unsigned APEX_REMAPPER_EN         = 1,
+  parameter int unsigned APEX_REMAPPER_GROUP_SIZE = 4,
+  parameter int unsigned APEX_REMAPPER_INTLV      = 0,
+  parameter int unsigned APEX_DRAM_REMAP_MODE     = 3,
+  parameter int unsigned APEX_ILV_BIT             = 6,
+  parameter int unsigned APEX_NARROW_BYTE_OFF     = 2,
+  parameter int unsigned APEX_DRAM_CH_BITS        = 2,
   parameter int unsigned DATA_W        = 512
 )(
   input  logic                                clk_i,
