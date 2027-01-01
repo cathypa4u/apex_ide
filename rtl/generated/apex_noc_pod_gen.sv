@@ -53,11 +53,12 @@ module apex_noc_pod_gen
   output logic [N_TILES-1:0][31:0]        perf_tile_rx_beats_o
 );
 
-  // Weight Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast=0)
-  apex_floo_noc_2x2_wide #(
+  // Weight Plane — TeraNoC-style 1-cyc Sync Xbar (EnMulticast=0)
+  apex_pod_sync_xbar #(
     .DATA_W ( DATA_W ),
     .MESH_X ( MESH_X ),
-    .MESH_Y ( MESH_Y )
+    .MESH_Y ( MESH_Y ),
+    .EN_MULTICAST ( 1'b0 )
   ) u_plane_weight (
     .clk_i                ( clk_i                 ),
     .rst_ni               ( rst_ni                ),
@@ -78,11 +79,12 @@ module apex_noc_pod_gen
     .perf_tile_rx_beats_o ( perf_tile_rx_beats_o  )
   );
 
-  // Activation / Collective Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast=1)
-  apex_floo_noc_2x2_wide #(
+  // Activation / Collective Plane — TeraNoC-style 1-cyc Sync Xbar (EnMulticast=1)
+  apex_pod_sync_xbar #(
     .DATA_W ( DATA_W ),
     .MESH_X ( MESH_X ),
-    .MESH_Y ( MESH_Y )
+    .MESH_Y ( MESH_Y ),
+    .EN_MULTICAST ( 1'b1 )
   ) u_plane_act_collective (
     .clk_i                ( clk_i                 ),
     .rst_ni               ( rst_ni                ),

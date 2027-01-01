@@ -104,11 +104,19 @@ def emit_noc_pod_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc
         f"  output logic [N_TILES-1:0][31:0]        perf_tile_rx_beats_o",
         f");",
         f"",
-        f"  // Weight Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast={wgt_mc})",
-        f"  apex_floo_noc_2x2_wide #(",
+    ]
+    use_xbar = (noc.get("pod_intra_arch", "SYNC_XBAR").upper() == "SYNC_XBAR")
+    pod_mod = "apex_pod_sync_xbar" if use_xbar else "apex_floo_noc_2x2_wide"
+    wgt_extra_param = f",\n    .EN_MULTICAST ( 1'b{wgt_mc} )" if use_xbar else ""
+    act_extra_param = f",\n    .EN_MULTICAST ( 1'b{act_mc} )" if use_xbar else ""
+    pod_desc = "TeraNoC-style 1-cyc Sync Xbar" if use_xbar else "Upstream FlooNoC 2D Mesh"
+
+    lines += [
+        f"  // Weight Plane — {pod_desc} (EnMulticast={wgt_mc})",
+        f"  {pod_mod} #(",
         f"    .DATA_W ( DATA_W ),",
         f"    .MESH_X ( MESH_X ),",
-        f"    .MESH_Y ( MESH_Y )",
+        f"    .MESH_Y ( MESH_Y ){wgt_extra_param}",
         f"  ) u_plane_weight (",
         f"    .clk_i                ( clk_i                 ),",
         f"    .rst_ni               ( rst_ni                ),",
@@ -133,11 +141,11 @@ def emit_noc_pod_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc
 
     if dual_plane:
         lines += [
-            f"  // Activation / Collective Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast={act_mc})",
-            f"  apex_floo_noc_2x2_wide #(",
+            f"  // Activation / Collective Plane — {pod_desc} (EnMulticast={act_mc})",
+            f"  {pod_mod} #(",
             f"    .DATA_W ( DATA_W ),",
             f"    .MESH_X ( MESH_X ),",
-            f"    .MESH_Y ( MESH_Y )",
+            f"    .MESH_Y ( MESH_Y ){act_extra_param}",
             f"  ) u_plane_act_collective (",
             f"    .clk_i                ( clk_i                 ),",
             f"    .rst_ni               ( rst_ni                ),",
@@ -700,6 +708,8 @@ def main():
         "rtl/mesh/apex_fractal_sync_tree.sv",
         "rtl/mesh/apex_dram_addr_remapper.sv",
     ]
+    if noc["pod_intra_arch"] == "SYNC_XBAR":
+        sys_flist.append("rtl/mesh/apex_pod_sync_xbar.sv")
     if noc["interpod_cdc_en"]:
         sys_flist.append("rtl/mesh/apex_pod_cdc_link.sv")
     if noc["remapper_en"]:
