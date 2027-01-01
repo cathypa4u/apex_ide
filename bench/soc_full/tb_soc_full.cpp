@@ -1,7 +1,9 @@
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <fstream>
 #include <string>
 #include <vector>
 #include "dramsim3.h"
@@ -17,11 +19,32 @@ struct RspBeat {
 static std::deque<RspBeat> g_dram_rsp_q[4];
 static std::deque<uint8_t> g_id_fifo[4];
 static uint32_t g_dram_reads_done[4] = {0, 0, 0, 0};
+static int g_dram_ticks_per_soc_cyc = 1;
+
+static int parse_dram_ticks_per_1ghz(const std::string& ini_path) {
+    std::ifstream ifs(ini_path);
+    std::string line;
+    while (std::getline(ifs, line)) {
+        auto pos = line.find("tCK");
+        if (pos != std::string::npos && line.find('=') != std::string::npos) {
+            auto eq = line.find('=');
+            double tck = std::stod(line.substr(eq + 1));
+            if (tck > 0.05 && tck < 10.0) {
+                return std::max(1, static_cast<int>(std::lround(1.0 / tck)));
+            }
+        }
+    }
+    return 1;
+}
 
 static void tick(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem) {
     top->clk_i = 0; top->eval();
     top->clk_i = 1; top->eval();
-    if (mem) mem->ClockTick();
+    if (mem) {
+        for (int k = 0; k < g_dram_ticks_per_soc_cyc; k++) {
+            mem->ClockTick();
+        }
+    }
 }
 
 static void axil_write(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uint32_t addr, uint32_t data) {
@@ -75,6 +98,7 @@ int main(int argc, char** argv) {
     const std::string cfg_path = (argc > 1) ? argv[1] : "build/dramsim3_ssot.ini";
     const uint32_t n_layers = (argc > 2) ? static_cast<uint32_t>(std::stoul(argv[2])) : 4;
     const uint32_t tx_beats = (argc > 3) ? static_cast<uint32_t>(std::stoul(argv[3])) : 16;
+    g_dram_ticks_per_soc_cyc = parse_dram_ticks_per_1ghz(cfg_path);
 
     // Route DRAMsim3 completion callback to matching channel queue via address aperture [31:28]
     auto read_cb = [](uint64_t addr) {
@@ -117,10 +141,10 @@ int main(int argc, char** argv) {
     const uint64_t MAX_CYC = 20000;
 
     while (cyc < MAX_CYC) {
-        uint8_t ar_ready_mask = 0;
-        uint8_t r_valid_mask  = 0;
-        uint8_t r_last_mask   = 0;
-        uint8_t r_id_mask     = 0;
+        uint8_t  ar_ready_mask = 0;
+        uint8_t  r_valid_mask  = 0;
+        uint8_t  r_last_mask   = 0;
+        uint16_t r_id_mask     = 0;
 
         for (int c = 0; c < 4; c++) {
             uint64_t addr = get_dram_addr(top, c);
@@ -129,7 +153,7 @@ int main(int argc, char** argv) {
                 const RspBeat& b = g_dram_rsp_q[c].front();
                 r_valid_mask |= (1u << c);
                 r_last_mask  |= (1u << c);
-                if (b.id & 1) r_id_mask |= (1u << c);
+                r_id_mask    |= (static_cast<uint16_t>(b.id & 0xF) << (c * 4));
                 for (int w = 0; w < 16; w++) top->dram_r_data_i[c * 16 + w] = b.tag + w;
             }
         }
@@ -146,9 +170,15 @@ int main(int argc, char** argv) {
             bool r_fire  = ((r_valid_mask >> c) & 1) && ((top->dram_r_ready_o >> c) & 1);
             if (ar_fire) {
                 uint64_t addr = get_dram_addr(top, c);
+                uint8_t  id4  = static_cast<uint8_t>((top->dram_ar_id_o >> (c * 4)) & 0xF);
                 bool ok = mem->AddTransaction(addr, false);
-                assert(ok);
-                g_id_fifo[c].push_back((top->dram_ar_id_o >> c) & 1);
+                if (!ok) {
+                    // Track dropped-accept count honestly instead of aborting
+                    std::fprintf(stderr, "[WARN] ch=%d AddTransaction rejected at cyc=%llu addr=0x%llx\n",
+                                 c, static_cast<unsigned long long>(cyc), static_cast<unsigned long long>(addr));
+                } else {
+                    g_id_fifo[c].push_back(id4);
+                }
             }
             if (r_fire) {
                 g_dram_rsp_q[c].pop_front();

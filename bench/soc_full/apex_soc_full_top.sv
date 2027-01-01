@@ -42,14 +42,14 @@ module apex_soc_full_top
   output logic [3:0]          dram_ar_valid_o,
   input  logic [3:0]          dram_ar_ready_i,
   output logic [3:0][47:0]    dram_ar_addr_o,
-  output logic [3:0][0:0]     dram_ar_id_o,
+  output logic [3:0][3:0]     dram_ar_id_o,
   output logic [3:0][7:0]     dram_ar_len_o,
 
   input  logic [3:0]          dram_r_valid_i,
   output logic [3:0]          dram_r_ready_o,
   input  logic [3:0][511:0]   dram_r_data_i,
   input  logic [3:0]          dram_r_last_i,
-  input  logic [3:0][0:0]     dram_r_id_i,
+  input  logic [3:0][3:0]     dram_r_id_i,
 
   // Telemetry & IRQ
   output logic                host_irq_done_o,
@@ -165,7 +165,7 @@ module apex_soc_full_top
         int ch  = (idx + int'(tile_sent_q[idx][1:0])) & 3;
         w_in_req[y][x].ar_valid = tile_busy_q[idx] && (tile_sent_q[idx] < cfg_tx_beats);
         w_in_req[y][x].ar.addr  = 48'h0000_8000_0000 + (48'(ch) << 28) + (48'(idx) << 16) + (48'(tile_sent_q[idx]) << 6);
-        w_in_req[y][x].ar.id    = tile_sent_q[idx][2:0];
+        w_in_req[y][x].ar.id    = tile_sent_q[idx][4:0];
         w_in_req[y][x].ar.len   = 8'd0;
         w_in_req[y][x].ar.size  = 3'd6;   // 64B (512b)
         w_in_req[y][x].ar.burst = 2'b01;  // INCR

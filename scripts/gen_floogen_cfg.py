@@ -190,14 +190,14 @@ protocols:
     protocol: "AXI4"
     data_width: {wide_w}
     addr_width: 48
-    id_width: 3
+    id_width: 5
 {user_w_block}
   - name: "wide_out"
     type: "wide"
     protocol: "AXI4"
     data_width: {wide_w}
     addr_width: 48
-    id_width: 1
+    id_width: 4
 {user_w_block}
 
 endpoints:
