@@ -128,8 +128,11 @@ flowchart LR
 ## 6. v52/v53 시스템 확장 (실제 Upstream FlooGen / Hybrid Reduce / DRAMsim3 / CVA6 / Yosys)
 
 1. **실제 `FlooNoC` (`FlooGen 0.9.0`) + TeraNoC 정책 연동:**
-   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — Fallback 에미터 제거, **`en_barrier: true`**, **`en_wide_multicast: true`**, **`en_wide_reduction: {num_ops: 3, rd_pipeline_depth: 2, cut_offload_intf: true}`** 활성으로 실제 [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv), [floo_apex_noc_pkg.sv](../rtl/generated/floogen/floo_apex_noc_pkg.sv), [apex_addrmap.rdl](../rtl/generated/floogen/apex_addrmap.rdl) 생성 (`offload_wide_req_o/rsp_i[15:0]` 노출).
-   - **TeraNoC 반영 원칙:** Narrow/Wide 이원화 채널로 HoL Blocking 차단, HBM `512~1024 GB/s` 확장 시 단일 `1024b` 라우터 대신 **`512b` 멀티 플레인** 유지(1 GHz 타이밍 클로저·배선 면적 유리).
+   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — Fallback 에미터 제거, **`en_barrier: true`**, **`en_wide_multicast: true`**, **`en_wide_reduction: {num_ops: 3, rd_pipeline_depth: 2, cut_offload_intf: true}`** 활성으로 실제 [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv) 생성 (`offload_wide_req_o/rsp_i[15:0]` 노출).
+   - **Unicast / Collective 물리 분리 생성 (`ASYMMETRIC_DUAL_PLANE` + `planes_per_pod_edge >= 2`):**
+     - **Plane 0 (Unicast 전용):** [floo_apex_u_noc.sv](../rtl/generated/floogen/floo_apex_u_noc.sv) (93 KB) / `floo_apex_u_noc_pkg.sv` (7.3 KB, collective/reduction 미포함 경량화).
+     - **Plane 1 (Collective 전용):** [floo_apex_c_noc.sv](../rtl/generated/floogen/floo_apex_c_noc.sv) (100 KB) / `floo_apex_c_noc_pkg.sv` (16 KB, Multicast + Barrier + Reduction Offload).
+   - **TeraNoC 2-Plane 분산 로직:** [apex_noc_plane_router.sv](../rtl/mesh/apex_noc_plane_router.sv) (`0=Asymmetric Split`, `1=64B Addr-Interleave`, `2=Load-Balance RR`) — Verilator **PASS** / Yosys 0.33 **`375 cells`, `97 FFs`, `LTP = 13`**.
    - Stage 2: [apex_floo_axi4_chimney_wrap.sv](../rtl/mesh/apex_floo_axi4_chimney_wrap.sv) — Weight Unicast (`EnMulticast=0`) / Act·Collective Multicast (`EnMulticast=1`) 표준 AXI4 Chimney 브리지.
    - Stage 3: [tb_dramsim3_eval.cpp](../bench/mesh/tb_dramsim3_eval.cpp) (`make sim-dramsim3`) — 실제 upstream `third_party/DRAMsim3/libdramsim3.so` 링크 검증:
      - `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**.

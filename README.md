@@ -134,7 +134,8 @@ make verify-ssot
 ### 4.4 v52 시스템 통합 검증 (실제 Upstream FlooGen / Bypass #1 / CVA6 포트 / DRAMsim3)
 | 테스트 / 툴 | 결과 | 핵심 지표 |
 | :--- | :---: | :--- |
-| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **실제 FlooGen 0.9.0 CLI** (`floo_nw_chimney` 표준 AXI NI × 20, `en_barrier`, `en_wide_multicast`, **`en_wide_reduction`**, TeraNoC **`2×512b = 128 GB/s/edge`** 메타 반영) |
+| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **실제 FlooGen 0.9.0 CLI** (`floo_nw_chimney` 표준 AXI NI × 20)<br>• **분리 생성 지원:** `floo_apex_u_noc.sv` (Unicast 전용, `7.3 KB` pkg) + `floo_apex_c_noc.sv` (Multicast/Reduce/Barrier, `16 KB` pkg) |
+| `apex_noc_plane_router` | **PASS** | Verilator: Asymmetric Split / 64B Addr-Interleave / Load-Bal RR **PASS** (`P0=4, P1=4, Coll=1`)<br>Yosys 0.33: **`375 cells`**, `97 FFs`, **`LTP = 13`** (1 GHz 여유) |
 | `apex_noc_red_offload_alu` | **PASS** | Verilator v55: `INT32(16L)` + `BF16(32L)` + `FP32-shared(16L)` + 3-cyc 파이프라인 + backpressure PASS<br>Yosys 0.33: **`LTP 58 → 32` (−44.8%, 1 GHz 확보)** · **`26,808 cells`** · **`2,931 FFs` (−512 FFs, `2,560 unreset`)** · [apex_floo_red_offload_bank.sv](rtl/mesh/apex_floo_red_offload_bank.sv) |
 | `make apex-cc-demo` | **PASS** | **Bypass #1 (`byp1_in_flight` + `act_stat_cyc * 3 // 2 = 24` beat)** + **D2D 비용 모델(`d2d_latency_cyc`/`d2d_bw_gbs`)** 반영:<br>• `custom_mlp_3layer`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`)<br>• `llama_gqa_block`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Overlp `69.6%`, Conflicts `309→217`) |
 | `apex_system_top_gen.sv` | **PASS** | `.cmd_valid_i(1'b0)` tie-off 및 `coll_out_unused` 제거, **실제 Host/CVA6 및 Collective 포트 노출** (`third_party/cva6` 클론 완료) |
