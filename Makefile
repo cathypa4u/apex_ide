@@ -73,7 +73,10 @@ gen-lut:
 gen-floogen: gen-cfg
 	python3 scripts/gen_floogen_cfg.py $(CFG)
 
-gen-system: gen-tile-rtl gen-lut gen-floogen
+gen-dramsim3:
+	python3 scripts/gen_dramsim3_cfg.py $(CFG) $(DRAM_CH)
+
+gen-system: gen-tile-rtl gen-lut gen-floogen gen-dramsim3
 	python3 scripts/gen_system_rtl.py $(CFG)
 
 gen-system-all:

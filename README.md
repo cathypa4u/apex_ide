@@ -135,13 +135,13 @@ make verify-ssot
 | 테스트 / 툴 | 결과 | 핵심 지표 |
 | :--- | :---: | :--- |
 | `apex_soc_coll_subsystem` | **PASS** | Closed-loop **Host Kick → Pod Seq → 2-Plane Router → 3-stage Reduction ALU → D2D(12c) → IRQ**: 4-Pod × 4-Layer **`76 cyc`** (`Coll=4` INT32 bit-exact, `P0-Unicast=72` 동시 스트리밍, `P1-Coll=4`) |
-| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **전체 프리셋(`1Pod/2Pod/4Pod`)** + **실제 FlooGen 0.9.0 CLI** (`floo_nw_chimney` × 20, `floo_apex_u_noc.sv` / `floo_apex_c_noc.sv` 분리 생성, **계층형 `Pod/Sys U:C/W:N`**) |
+| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **전체 프리셋(`1Pod/2Pod/4Pod`)** + **실제 FlooGen 0.9.0 CLI** (`floo_apex_u_noc.sv` **0 `%Error`** + `floo_apex_c_noc.sv` **`dram_ch` 분리로 `floo_id_translation` 포함 0 `%Error`**) |
 | `apex_noc_plane_router` | **PASS** | Verilator: Asymmetric Split / 64B Addr-Interleave / Load-Bal RR **PASS** (`P0=4, P1=4, Coll=1`)<br>Yosys 0.33: **`375 cells`**, `97 FFs`, **`LTP = 13`** (1 GHz 여유) |
 | `apex_noc_red_offload_alu` | **PASS** | Verilator v55: `INT32(16L)` + `BF16(32L)` + `FP32-shared(16L)` + 3-cyc 파이프라인 + backpressure PASS<br>Yosys 0.33: **`LTP 58 → 32` (−44.8%, 1 GHz 확보)** · **`26,808 cells`** · **`2,931 FFs` (−512 FFs, `2,560 unreset`)** · [apex_floo_red_offload_bank.sv](rtl/mesh/apex_floo_red_offload_bank.sv) |
 | `make apex-cc-demo` | **PASS** | **Bypass #1 (`byp1_in_flight` + `act_stat_cyc * 3 // 2 = 24` beat)** + **MXFP E8M0 + AWQ + SmoothQuant(`α=0.5`)**:<br>• `custom_mlp_3layer`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`)<br>• `llama_gqa_block`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Conflicts `309→217`), **`2.17×` · `SQNR 38.46 dB` · `min Cos 0.999463`** |
 | `apex_system_top_gen.sv` | **PASS** | `.cmd_valid_i(1'b0)` tie-off 및 `coll_out_unused` 제거, **실제 Host/CVA6 및 Collective 포트 노출** (`third_party/cva6` 클론 완료) |
 | `make sim-pod-seq` | **PASS** | HeMAiA+MAGIA 위 경량 Loop Dispatcher (레이어 수/Pod 마스크/Collective 트리거만 반복): **`28 cyc`** · Yosys 0.33: **`533 cells`**, `100 FFs`, **`LTP=18`** |
-| `floo_apex_u_noc + DRAMsim3` | **PASS** | **실제 `floo_apex_u_noc` (`5× floo_nw_chimney` + `4× floo_nw_router`) + `libdramsim3.so` Verilator PASS**:<br>• `HBM2_8Gb_x128`: `32×64B` **`99 cyc`** (`20.69 GB/s` cold burst, `DRAM_Done=32`)<br>• `LPDDR4_8Gb_x16_2400`: `32×64B` **`295 cyc`** (`6.94 GB/s`, HBM2 **2.98×↑**) |
+| `floo_apex_u_noc + DRAMsim3` | **PASS** | **실제 `floo_apex_u_noc` + `libdramsim3.so` Verilator PASS** + **SSOT `gen_dramsim3_cfg.py` (`LP6 4ch/8ch`, `HBM3E 4ch`)**:<br>• `LP6 4ch / 8ch` (`LPDDR4` proxy): `32×64B` **`295 cyc`** (`DRAM_Done=32`)<br>• `HBM2` native: **`99 cyc`** (`20.69 GB/s`) / `HBM3E 4ch` proxy: **`236 cyc`** (`DRAM_Done=32`) |
 | `make sim-dramsim3` | **PASS** | standalone `libdramsim3.so`: `HBM2` Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`** |
 | `apex_rt_sync_wfe()` | **PASS** | `APEX_RT_EVT_BASE` 버그 수정 (`0x00104000 → 0x001030D0`), **`-DAPEX_RT_USE_WFE=1` Dual-CV32E40X RTL 회귀 PASS** (`custom_mlp_3layer`: `243c → 151c`, **1.61×**, DecOpt `187c`, **1.30×**) |
 | `run_gvsoc_mh_layer.py` | **PASS** | **v57 계층형 NoC/D2D 정합성**: 4-Pod `524.3 TOPS`, `Pod-NoC U:2/C:1 (192 GB/s/edge)`, `Sys-NoC U:2/C:1 (192 GB/s/edge)`, `D2D_UCIE AR=120c/L` |
@@ -159,6 +159,7 @@ make verify-ssot
 make verify-ssot                                    # 전체 Tile/Pod/System/NoC/FlooGen SSOT + 11/11 IP 검증
 make gen-system CFG=configs/system_4pod_hbm_1024g.yaml # 계층형 Pod/Sys NoC (U:2/C:1) + FlooGen + SW/Compiler 일괄 생성
 make gen-floogen CFG=configs/system_4pod_hbm_1024g.yaml # 실제 FlooGen 0.9.0 CLI -> floo_apex_{u,c,}_noc.sv
+make gen-dramsim3 CFG=arch_spec.yaml DRAM_CH=8      # SSOT -> DRAMsim3 .ini 생성 (LP6 4ch/8ch, HBM3E 2ch/4ch)
 make sim-pod-seq                                    # System Top Hardware Pod Sequencer 검증
 make sim-dramsim3                                   # 실제 upstream DRAMsim3 (libdramsim3.so) 타이밍 평가
 make apex-cc-demo                                   # 바이너리 .onnx 2종 컴파일(SmoothQuant+AWQ+Bypass #1) + RV32 FW + RTL 실행
