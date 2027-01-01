@@ -23,7 +23,6 @@ typedef logic [$clog2(NumCollectOps)-1:0] collect_op_t;
 
   localparam int unsigned NumApexTileX = 4;
 localparam int unsigned NumApexTileY = 4;
-localparam int unsigned NumDramCh = 4;
 
 
   /////////////////////
@@ -47,15 +46,11 @@ localparam int unsigned NumDramCh = 4;
     ApexTileX3Y1 = 13,
     ApexTileX3Y2 = 14,
     ApexTileX3Y3 = 15,
-    DramCh0 = 16,
-    DramCh1 = 17,
-    DramCh2 = 18,
-    DramCh3 = 19,
-    NumEndpoints = 20} ep_id_e;
+    NumEndpoints = 16} ep_id_e;
 
 
 
-  typedef enum logic[4:0] {
+  typedef enum logic[3:0] {
     ApexTileX0Y0SamIdx = 0,
     ApexTileX0Y1SamIdx = 1,
     ApexTileX0Y2SamIdx = 2,
@@ -71,17 +66,13 @@ localparam int unsigned NumDramCh = 4;
     ApexTileX3Y0SamIdx = 12,
     ApexTileX3Y1SamIdx = 13,
     ApexTileX3Y2SamIdx = 14,
-    ApexTileX3Y3SamIdx = 15,
-    DramCh0SamIdx = 16,
-    DramCh1SamIdx = 17,
-    DramCh2SamIdx = 18,
-    DramCh3SamIdx = 19} sam_idx_e;
+    ApexTileX3Y3SamIdx = 15} sam_idx_e;
 
 
 
   typedef logic[0:0] rob_idx_t;
 typedef logic[0:0] port_id_t;
-typedef logic[2:0] x_bits_t;
+typedef logic[1:0] x_bits_t;
 typedef logic[1:0] y_bits_t;
 typedef struct packed {
     x_bits_t x;
@@ -98,7 +89,7 @@ typedef logic route_t;
     id_t end_addr;
   } route_map_rule_t;
 
-  localparam int unsigned SamNumRules = 20;
+  localparam int unsigned SamNumRules = 16;
 
 typedef struct packed {
     id_t idx;
@@ -107,70 +98,58 @@ typedef struct packed {
 } sam_rule_t;
 
 localparam sam_rule_t[SamNumRules-1:0] Sam = '{
-'{    idx: '{x: 0, y: 3, port_id: 0},
-    start_addr: 48'h0000b0000000,
-    end_addr: 48'h0000c0000000},// DramCh3
-'{    idx: '{x: 0, y: 2, port_id: 0},
-    start_addr: 48'h0000a0000000,
-    end_addr: 48'h0000b0000000},// DramCh2
-'{    idx: '{x: 0, y: 1, port_id: 0},
-    start_addr: 48'h000090000000,
-    end_addr: 48'h0000a0000000},// DramCh1
-'{    idx: '{x: 0, y: 0, port_id: 0},
-    start_addr: 48'h000080000000,
-    end_addr: 48'h000090000000},// DramCh0
-'{    idx: '{x: 4, y: 3, port_id: 0},
+'{    idx: '{x: 3, y: 3, port_id: 0},
     start_addr: 48'h000020f00000,
     end_addr: 48'h000021000000},// ApexTileX3Y3
-'{    idx: '{x: 4, y: 2, port_id: 0},
+'{    idx: '{x: 3, y: 2, port_id: 0},
     start_addr: 48'h000020e00000,
     end_addr: 48'h000020f00000},// ApexTileX3Y2
-'{    idx: '{x: 4, y: 1, port_id: 0},
+'{    idx: '{x: 3, y: 1, port_id: 0},
     start_addr: 48'h000020d00000,
     end_addr: 48'h000020e00000},// ApexTileX3Y1
-'{    idx: '{x: 4, y: 0, port_id: 0},
+'{    idx: '{x: 3, y: 0, port_id: 0},
     start_addr: 48'h000020c00000,
     end_addr: 48'h000020d00000},// ApexTileX3Y0
-'{    idx: '{x: 3, y: 3, port_id: 0},
+'{    idx: '{x: 2, y: 3, port_id: 0},
     start_addr: 48'h000020b00000,
     end_addr: 48'h000020c00000},// ApexTileX2Y3
-'{    idx: '{x: 3, y: 2, port_id: 0},
+'{    idx: '{x: 2, y: 2, port_id: 0},
     start_addr: 48'h000020a00000,
     end_addr: 48'h000020b00000},// ApexTileX2Y2
-'{    idx: '{x: 3, y: 1, port_id: 0},
+'{    idx: '{x: 2, y: 1, port_id: 0},
     start_addr: 48'h000020900000,
     end_addr: 48'h000020a00000},// ApexTileX2Y1
-'{    idx: '{x: 3, y: 0, port_id: 0},
+'{    idx: '{x: 2, y: 0, port_id: 0},
     start_addr: 48'h000020800000,
     end_addr: 48'h000020900000},// ApexTileX2Y0
-'{    idx: '{x: 2, y: 3, port_id: 0},
+'{    idx: '{x: 1, y: 3, port_id: 0},
     start_addr: 48'h000020700000,
     end_addr: 48'h000020800000},// ApexTileX1Y3
-'{    idx: '{x: 2, y: 2, port_id: 0},
+'{    idx: '{x: 1, y: 2, port_id: 0},
     start_addr: 48'h000020600000,
     end_addr: 48'h000020700000},// ApexTileX1Y2
-'{    idx: '{x: 2, y: 1, port_id: 0},
+'{    idx: '{x: 1, y: 1, port_id: 0},
     start_addr: 48'h000020500000,
     end_addr: 48'h000020600000},// ApexTileX1Y1
-'{    idx: '{x: 2, y: 0, port_id: 0},
+'{    idx: '{x: 1, y: 0, port_id: 0},
     start_addr: 48'h000020400000,
     end_addr: 48'h000020500000},// ApexTileX1Y0
-'{    idx: '{x: 1, y: 3, port_id: 0},
+'{    idx: '{x: 0, y: 3, port_id: 0},
     start_addr: 48'h000020300000,
     end_addr: 48'h000020400000},// ApexTileX0Y3
-'{    idx: '{x: 1, y: 2, port_id: 0},
+'{    idx: '{x: 0, y: 2, port_id: 0},
     start_addr: 48'h000020200000,
     end_addr: 48'h000020300000},// ApexTileX0Y2
-'{    idx: '{x: 1, y: 1, port_id: 0},
+'{    idx: '{x: 0, y: 1, port_id: 0},
     start_addr: 48'h000020100000,
     end_addr: 48'h000020200000},// ApexTileX0Y1
-'{    idx: '{x: 1, y: 0, port_id: 0},
+'{    idx: '{x: 0, y: 0, port_id: 0},
     start_addr: 48'h000020000000,
     end_addr: 48'h000020100000} // ApexTileX0Y0
 
 };
 
-    localparam int unsigned CollectiveSamNumRules = 20;
+    localparam int unsigned CollectiveSamNumRules = 16;
 
 typedef struct packed {
     int unsigned offset;
@@ -191,165 +170,145 @@ typedef struct packed {
 } collective_sam_rule_t;
 
 localparam collective_sam_rule_t[CollectiveSamNumRules-1:0] CollectiveSam = '{
-'{    idx: '{    id: '{x: 0, y: 3, port_id: 0},
-    mask_x: '{    default: '0},
-    mask_y: '{    default: '0}},
-    start_addr: 48'h0000b0000000,
-    end_addr: 48'h0000c0000000},// DramCh3
-'{    idx: '{    id: '{x: 0, y: 2, port_id: 0},
-    mask_x: '{    default: '0},
-    mask_y: '{    default: '0}},
-    start_addr: 48'h0000a0000000,
-    end_addr: 48'h0000b0000000},// DramCh2
-'{    idx: '{    id: '{x: 0, y: 1, port_id: 0},
-    mask_x: '{    default: '0},
-    mask_y: '{    default: '0}},
-    start_addr: 48'h000090000000,
-    end_addr: 48'h0000a0000000},// DramCh1
-'{    idx: '{    id: '{x: 0, y: 0, port_id: 0},
-    mask_x: '{    default: '0},
-    mask_y: '{    default: '0}},
-    start_addr: 48'h000080000000,
-    end_addr: 48'h000090000000},// DramCh0
-'{    idx: '{    id: '{x: 4, y: 3, port_id: 0},
+'{    idx: '{    id: '{x: 3, y: 3, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020f00000,
     end_addr: 48'h000021000000},// ApexTileX3Y3
-'{    idx: '{    id: '{x: 4, y: 2, port_id: 0},
+'{    idx: '{    id: '{x: 3, y: 2, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020e00000,
     end_addr: 48'h000020f00000},// ApexTileX3Y2
-'{    idx: '{    id: '{x: 4, y: 1, port_id: 0},
+'{    idx: '{    id: '{x: 3, y: 1, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020d00000,
     end_addr: 48'h000020e00000},// ApexTileX3Y1
-'{    idx: '{    id: '{x: 4, y: 0, port_id: 0},
+'{    idx: '{    id: '{x: 3, y: 0, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020c00000,
     end_addr: 48'h000020d00000},// ApexTileX3Y0
-'{    idx: '{    id: '{x: 3, y: 3, port_id: 0},
+'{    idx: '{    id: '{x: 2, y: 3, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020b00000,
     end_addr: 48'h000020c00000},// ApexTileX2Y3
-'{    idx: '{    id: '{x: 3, y: 2, port_id: 0},
+'{    idx: '{    id: '{x: 2, y: 2, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020a00000,
     end_addr: 48'h000020b00000},// ApexTileX2Y2
-'{    idx: '{    id: '{x: 3, y: 1, port_id: 0},
+'{    idx: '{    id: '{x: 2, y: 1, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020900000,
     end_addr: 48'h000020a00000},// ApexTileX2Y1
-'{    idx: '{    id: '{x: 3, y: 0, port_id: 0},
+'{    idx: '{    id: '{x: 2, y: 0, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020800000,
     end_addr: 48'h000020900000},// ApexTileX2Y0
-'{    idx: '{    id: '{x: 2, y: 3, port_id: 0},
+'{    idx: '{    id: '{x: 1, y: 3, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020700000,
     end_addr: 48'h000020800000},// ApexTileX1Y3
-'{    idx: '{    id: '{x: 2, y: 2, port_id: 0},
+'{    idx: '{    id: '{x: 1, y: 2, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020600000,
     end_addr: 48'h000020700000},// ApexTileX1Y2
-'{    idx: '{    id: '{x: 2, y: 1, port_id: 0},
+'{    idx: '{    id: '{x: 1, y: 1, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020500000,
     end_addr: 48'h000020600000},// ApexTileX1Y1
-'{    idx: '{    id: '{x: 2, y: 0, port_id: 0},
+'{    idx: '{    id: '{x: 1, y: 0, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020400000,
     end_addr: 48'h000020500000},// ApexTileX1Y0
-'{    idx: '{    id: '{x: 1, y: 3, port_id: 0},
+'{    idx: '{    id: '{x: 0, y: 3, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020300000,
     end_addr: 48'h000020400000},// ApexTileX0Y3
-'{    idx: '{    id: '{x: 1, y: 2, port_id: 0},
+'{    idx: '{    id: '{x: 0, y: 2, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020200000,
     end_addr: 48'h000020300000},// ApexTileX0Y2
-'{    idx: '{    id: '{x: 1, y: 1, port_id: 0},
+'{    idx: '{    id: '{x: 0, y: 1, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
     start_addr: 48'h000020100000,
     end_addr: 48'h000020200000},// ApexTileX0Y1
-'{    idx: '{    id: '{x: 1, y: 0, port_id: 0},
+'{    idx: '{    id: '{x: 0, y: 0, port_id: 0},
     mask_x: '{    offset: 22,
     len: 2,
-    base_id: 1},
+    base_id: 0},
     mask_y: '{    offset: 20,
     len: 2,
     base_id: 0}},
@@ -362,10 +321,10 @@ localparam collective_sam_rule_t[CollectiveSamNumRules-1:0] CollectiveSam = '{
 
   localparam route_cfg_t RouteCfg = '{    RouteAlgo: XYRouting,
     UseIdTable: 1'b1,
-    XYAddrOffsetX: 32,
-    XYAddrOffsetY: 35,
+    XYAddrOffsetX: 30,
+    XYAddrOffsetY: 32,
     IdAddrOffset: 0,
-    NumSamRules: 20,
+    NumSamRules: 16,
     NumRoutes: 0,
     CollectiveCfg: '{    OpCfg: '{    EnNarrowMulticast: 1'b0,
     EnWideMulticast: 1'b1,
