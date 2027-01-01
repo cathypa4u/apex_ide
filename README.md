@@ -134,13 +134,16 @@ make verify-ssot
 ## 5. 문서 & 실행 명령
 
 - **아키텍처 상세**: [docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md](docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md)
+- **ONNX 컴파일러 & SW SDK**: [docs/COMPILER_SW_SDK_GUIDE.md](docs/COMPILER_SW_SDK_GUIDE.md)
 - **GEMM DPE PPA**: [docs/GEMM_DPE_PPA_REPORT.md](docs/GEMM_DPE_PPA_REPORT.md)
 - **레거시 디컴프레서 참고**: [docs/README_DECOMPRESSOR_V3.md](docs/README_DECOMPRESSOR_V3.md)
 
 ```bash
-make verify-ssot            # 전체 Tile/Pod/System/NoC SSOT 재생성 + 11/11 Upstream IP 검증
-make sim-gemm-dpe           # Unified 8u×4u DPE 검증
-make sim-xdma-axi4          # xDMA + Fixed-Fast Decompressor 검증
-make bench-1b2b-onnx        # 1B-2B ONNX->MLIR 컴파일 + BF16 정확도 + GVSoC 사이클
+make verify-ssot                                    # 전체 Tile/Pod/System/NoC SSOT 재생성 + 11/11 Upstream IP 검증
+make apex-cc-demo                                   # 바이너리 .onnx 2종 컴파일(내장 BW-Opt) + RV32 FW + RTL 실행
+make compile-onnx ONNX=my_model.onnx POLICY=balanced # 임의의 ONNX 모델 컴파일 & 실행
+make sim-gemm-dpe                                   # Unified 8u×4u DPE 검증
+make sim-xdma-axi4                                  # xDMA + Fixed-Fast Decompressor 검증
+make bench-1b2b-onnx                                # 1B-2B ONNX->MLIR 컴파일 + BF16 정확도 + GVSoC 사이클
 python3 gvsoc/run_gvsoc_mh_layer.py arch_spec.yaml
 ```
