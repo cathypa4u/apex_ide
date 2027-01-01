@@ -115,13 +115,44 @@ def build_floogen_yaml(
     sbr_port_protocol:
       - "wide_out"
 """
-        dram_conn_block = f"""  - src: "dram_ch"
+        if dram_ch <= total_y:
+            dram_conn_block = f"""  - src: "dram_ch"
     dst: "router"
     src_range:
       - [0, {dram_ch - 1}]
     dst_range:
       - [0, 0]
-      - [0, {min(dram_ch - 1, max_y_idx)}]
+      - [0, {dram_ch - 1}]
+    dst_dir: "West"
+"""
+        elif dram_ch % 2 == 0 and (dram_ch // 2) <= total_y:
+            half = dram_ch // 2
+            dram_conn_block = f"""  - src: "dram_ch"
+    dst: "router"
+    src_range:
+      - [0, {half - 1}]
+    dst_range:
+      - [0, 0]
+      - [0, {half - 1}]
+    dst_dir: "West"
+  - src: "dram_ch"
+    dst: "router"
+    src_range:
+      - [{half}, {dram_ch - 1}]
+    dst_range:
+      - [{max_x_idx}, {max_x_idx}]
+      - [0, {half - 1}]
+    dst_dir: "East"
+"""
+        else:
+            dram_conn_block = f"""  - src: "dram_ch"
+    dst: "router"
+    allow_multi: true
+    src_range:
+      - [0, {dram_ch - 1}]
+    dst_range:
+      - [0, 0]
+      - [0, {max_y_idx}]
     dst_dir: "West"
 """
     else:

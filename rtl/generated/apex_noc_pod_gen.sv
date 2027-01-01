@@ -1,5 +1,5 @@
 // =============================================================================
-// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_1pod_lp6_256g.yaml (apex_sys_1pod_lp6_256g v51.0.0) — DO NOT EDIT
 // APEX-LLM v51 Cfg-Driven Pod NoC (2x2 = 4 Tiles)
 //   Topology       : 2D_MESH_HIER
 //   Architecture   : ASYMMETRIC_DUAL_PLANE (DATA_W=512b, Narrow=32b, VCs=2)

@@ -1,13 +1,13 @@
 {
-  "schema": "apex_compiler_target_v52",
-  "project": "apex_tile_32tops_dpe_16x4x32x8",
+  "schema": "apex_compiler_target_v57",
+  "project": "apex_sys_1pod_lp6_256g",
   "target_freq_mhz": 1000,
   "pod": {
     "rows": 2,
     "cols": 2,
     "tiles": 4,
     "sync_tree": "fractal_sync_2x2",
-    "dram_channels": 1,
+    "dram_channels": 4,
     "pod_bw_gbs": 256,
     "scheduler": "HW_POD_SEQUENCER",
     "collective_offload_enable": true,
@@ -20,7 +20,7 @@
     "total_tiles": 4,
     "dram_type": "LPDDR5X_LP6",
     "dram_bw_gbs": 256,
-    "host_cpu": "CV64A6",
+    "host_cpu": "CV32E40X",
     "pod_link_type": "ON_DIE_FLOONOC",
     "d2d_latency_cyc": 12,
     "d2d_bw_gbs": 256
@@ -35,7 +35,27 @@
     "act_plane_multicast": true,
     "pod_link_bits": 512,
     "planes_per_pod_edge": 2,
-    "virtual_channels": 2
+    "virtual_channels": 2,
+    "pod_noc": {
+      "topology": "2D_MESH",
+      "wide_bits": 512,
+      "narrow_bits": 32,
+      "u_planes": 1,
+      "c_planes": 1,
+      "virtual_channels": 2,
+      "steering_mode": "ASYMMETRIC_SPLIT",
+      "agg_bw_gbs": 128
+    },
+    "system_noc": {
+      "topology": "2D_MESH_HIER",
+      "wide_bits": 512,
+      "narrow_bits": 64,
+      "u_planes": 1,
+      "c_planes": 1,
+      "virtual_channels": 2,
+      "steering_mode": "ASYMMETRIC_SPLIT",
+      "agg_bw_gbs": 128
+    }
   },
   "upstream_ips": {
     "cv32e40x": true,

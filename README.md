@@ -167,3 +167,67 @@ make compile-onnx ONNX=my_model.onnx POLICY=balanced # 임의의 ONNX 모델 컴
 python3 gvsoc/run_gvsoc_mh_layer.py configs/system_4pod_hbm_1024g.yaml
 ./scripts/run_local_bender_soc.sh configs/system_4pod_hbm_1024g.yaml  # 로컬 PC: Bender + FlooNoC + DRAMsim3 + CVA6 통합
 ```
+
+---
+
+## 6. 1-Pod + LP6 4ch 상용 모델 실행 예제 및 Mixed-Type 양자화 비교 결과
+
+### 6.1 실행 명령 (그대로 복사·실행 가능)
+```bash
+# 1) 1-Pod (4 Tiles, 131.07 TOPS) + LPDDR5X_LP6 4ch (256 GB/s) SSOT & DRAMsim3 생성
+make gen-system CFG=configs/system_1pod_lp6_256g.yaml
+make gen-dramsim3 CFG=configs/system_1pod_lp6_256g.yaml DRAM_CH=4
+
+# 2) GVSoC 행동 모델 시뮬레이션 (1-Pod LP6 4ch + 1B~2B Full-Layer 스케일링)
+python3 gvsoc/run_gvsoc_mh_layer.py configs/system_1pod_lp6_256g.yaml
+
+# 3) 실제 FlooGen Unicast NoC (floo_apex_u_noc) + upstream libdramsim3.so (LP6 4ch proxy)
+./build/obj_floo_u_dramsim3/Vfloo_apex_u_noc_tb_top build/dramsim3_ssot.ini
+
+# 4) 양자화 정책별 ONNX 컴파일 + Dual-CV32E40X RTL Co-Sim
+for pol in bf16 high_acc balanced max_bw; do
+  ./scripts/apex-cc compile build/samples/llama_gqa_block.onnx \
+    --target build/apex_compiler_target.json --policy "$pol" \
+    --out "build/compiled_lp6_4ch/$pol" --build-fw --sim-rtl
+done
+
+# 5) 상용 규모(Llama-3.2-1B 실측 차원) BF16 vs Mixed-Type (W+KV 동시 양자화) 검증
+python3 compiler/bench_1b2b_onnx_bf16_verify.py --model llama_3_2_1b --seq 512
+```
+
+### 6.2 1-Pod + LP6 4ch 시스템 시뮬레이션 실측 결과
+| 검증 경로 | 대상 | 실측 결과 | 비고 |
+| :--- | :--- | :--- | :--- |
+| **`floo_apex_u_noc + libdramsim3.so`** | `32×64B (2KB)` | **`295 cyc` (`6.94 GB/s @1GHz`, `DRAM_Done=32`)** | `DRAMsim3`에 네이티브 LP6 없음 → `LPDDR4` 엔진 프록시 (`4ch×64b, tCK=0.25ns`) |
+| **Dual-CV32E40X RTL Co-Sim** | `llama_gqa_block.onnx` | **Naive `453c` → Opt `422c` (`1.07×`)**, DecOpt `452c` | 4종 정책(`bf16`/`high_acc`/`balanced`/`max_bw`) 모두 **PASS** |
+| **GVSoC 1B–2B Full-Layer (`S=512`)** | `Llama-3.2-1B` (1L) | Prefill **`2,348,098c`** (`83.7%`, `27.44T`) / Decode `522,958c` | `1T/4T`: **`119.5 / 430.2 tok/s`** (`FIXED_FAST out=85.3B/c`) |
+| **GVSoC 1B–2B Full-Layer (`S=512`)** | `TinyLlama-1.1B` / `Qwen2.5-1.5B` / `Gemma-2-2B` | `1,815,095c` / `1,639,969c` / `2,684,079c` | `4T` Decode: **`436.6` / `323.3` / `197.5 tok/s`** |
+
+### 6.3 Mixed-Type 양자화 개선 실측 (`llama_gqa_block.onnx`, 채널/블록 Outlier 혼합)
+> `apex-cc`는 `MXFP4_CH_MIX`(상위 1% outlier 채널만 `MXFP8`), `MXFP4_CH_MIX5`(상위 5% → `MXFP8`), `MXFP4_6_HYB`(상위 20% 4b-MSE 블록만 무손실 `MXFP6_E2M3`)를 지원합니다. 현재 `apex-cc`의 KV 양자화는 `kv_policy` 메타 태그(`BF16`/`TIER1_STRICT`/`TIER2_PYRAMID`)를 생성하며, 실제 **W+KV 동시 수치 양자화 검증**은 `bench_1b2b_onnx_bf16_verify.py`에서 수행됩니다.
+
+| 정책 (`apex-cc`) | KV 정책 태그 | W-Ratio | 평균 비트 | Packed Bytes | avg SQNR | min CosSim | 레이어 선택 요약 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `bf16` | `BF16` | `1.00×` | `16.00b` | `294,912 B` | `49.52 dB` | `0.999999` | 전 레이어 `BF16` |
+| `high_acc` | `TIER1_STRICT` | `1.94×` | `8.25b` | `152,064 B` | `41.93 dB` | `0.999967` | 전 레이어 `MXFP8_E4M3` |
+| **`balanced` (권장)** | **`TIER2_PYRAMID`** | **`2.88×`** | **`5.56b`** | **`102,400 B`** | **`26.88 dB`** | **`0.994385`** | Attn/Down `MXFP6_E2M3` (`cos 0.9995`), FFN Gate/Up **`MXFP4_6_HYB` (`3.41×`, `19.44–19.50 dB`)** |
+| `max_bw` | `TIER2_PYRAMID` | `4.20×` | `3.81b` | `70,144 B` | `16.40 dB` | `0.979646` | Attn/Down `MXFP4_DENSE`, FFN Gate/Up `MXFP4_PAL3B` (`4.92×`) |
+
+| 단일 텐서 코덱 비교 (`w_q_proj`) | 비트 | 압축률 | 코덱 손실 | xDMA Out | SQNR | CosSim |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: |
+| `MXFP4_DENSE` (기준 4b) | `4b` | `3.76×` | 무손실 | `64.0 GB/s` | `17.49 dB` | `0.991267` |
+| **`MXFP4_CH_MIX` (Top-1% ch → MXFP8)** | `4.1b` | `3.68×` | 무손실 | `64.0 GB/s` | **`18.04 dB` (+0.55 dB)** | **`0.992240`** |
+| **`MXFP4_CH_MIX5` (Top-5% ch → MXFP8)** | `4.4b` | `3.42×` | 무손실 | `64.0 GB/s` | **`18.27 dB` (+0.78 dB)** | **`0.992640`** |
+| **`MXFP4_6_HYB` (Top-20% MSE blk → MXFP6)** | `4.65b` | `3.28×` | 무손실 | `68.3 GB/s` | **`19.97 dB` (+2.48 dB)** | **`0.995032`** |
+| `MXFP6_E2M3` | `6b` | `2.56×` | 무손실 | `85.3 GB/s` | `29.86 dB` | `0.999485` |
+
+### 6.4 `Llama-3.2-1B` (`S=512`, 실측 차원 합성 BF16) W+KV 동시 양자화 비교
+| Profile | W-Comp | KV-Comp | SQNR | CosSim | RMSE | Decode `1T/4T` (`B=1`) | Spec `B=4` (`1T/4T`) | vs BF16 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **BF16 Baseline** | `1.00×` | `1.00×` | `inf` | `1.000000` | `0.00000` | `31.8 / 114.4` | `101.7 / 366.2` | `1.00×` |
+| `W=MXFP8 + KV BF16` | `1.94×` | `1.00×` | `27.9 dB` | `0.999185` | `0.03474` | `59.8 / 215.2` | `191.3 / 688.6` | `1.88×` |
+| `W=MXFP6 + KV Strict` | `2.56×` | `2.21×` | `26.8 dB` | `0.998945` | `0.03952` | `80.9 / 291.4` | `259.0 / 932.4` | `2.55×` |
+| **`W=Mixed(Attn/Dn=MXFP6,G/U=ZP4)+KV Tier2`** | **`3.11×`** | **`5.67×`** | **`18.4 dB`** | **`0.992909`** | `0.10286` | **`100.3 / 361.2`** | **`321.0 / 1155.8`** | **`3.16×`** |
+| `W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2` | `3.24×` | `5.67×` | `17.2 dB` | `0.990553` | `0.11901` | `104.4 / 376.0` | `334.2 / 1203.2` | `3.29×` |
+| `W=MXFP4 Dense + KV Tier1` | `3.76×` | `3.76×` | `14.3 dB` | `0.981247` | `0.16638` | `119.7 / 430.8` | `382.9 / 1378.5` | `3.76×` |
+

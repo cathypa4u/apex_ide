@@ -1,5 +1,5 @@
 // =============================================================================
-// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_1pod_lp6_256g.yaml (apex_sys_1pod_lp6_256g v51.0.0) — DO NOT EDIT
 // APEX-LLM v51 Pod Top: 2x2 = 4 Tiles + Asymmetric NoC + FractalSync
 // =============================================================================
 module apex_pod_top_gen

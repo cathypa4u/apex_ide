@@ -22,7 +22,7 @@ pod:
   rows: 2
   cols: 2
   sync_tree: "fractal_sync_2x2"
-  dram_channels: 1
+  dram_channels: 4
   pod_bw_gbs: 256
   scheduler: "HW_POD_SEQUENCER"     # HW_POD_SEQUENCER | HOST_DRIVEN
   collective_offload_enable: true   # HeMAiA-style xDMA inline AllReduce / Collective
@@ -32,6 +32,7 @@ system:
   pod_rows: 1
   pod_cols: 1
   dram_type: "LPDDR5X_LP6"
+  dram_channels: 4
   dram_bw_gbs: 256
   host_cpu: "CV32E40X"
   pod_link_type: "ON_DIE_FLOONOC"
@@ -48,6 +49,22 @@ noc:
   pod_link_bits: 512
   planes_per_pod_edge: 2
   virtual_channels: 2
+  pod_noc:
+    topology: "2D_MESH"
+    wide_bits: 512
+    narrow_bits: 32
+    u_planes: 1
+    c_planes: 1
+    virtual_channels: 2
+    steering_mode: "ASYMMETRIC_SPLIT"
+  system_noc:
+    topology: "2D_MESH_HIER"
+    wide_bits: 512
+    narrow_bits: 64
+    u_planes: 1
+    c_planes: 1
+    virtual_channels: 2
+    steering_mode: "ASYMMETRIC_SPLIT"
 
 upstream_ips:
   cv32e40x: true

@@ -35,15 +35,18 @@ import numpy as np
 from .graph_ir import ApexGraph, ApexTensor
 
 FMT_META: dict[str, dict[str, Any]] = {
-    "MXFP4_PAL3B":  {"id": 0,  "bits": 3,  "blk": 32, "ratio": 4.92, "xout_gbs": 85.3, "lossy_codec": True},
-    "MXFP4_DENSE":  {"id": 4,  "bits": 4,  "blk": 32, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
-    "ZP_INT4_B64":  {"id": 4,  "bits": 4,  "blk": 64, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
-    "MXFP6_E2M3":   {"id": 2,  "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
-    "ZP_INT6":      {"id": 11, "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
-    "MXFP8_EXPIDX": {"id": 3,  "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": True},
-    "MXFP8_E4M3":   {"id": 8,  "bits": 8,  "blk": 32, "ratio": 1.94, "xout_gbs": 64.0, "lossy_codec": False},
-    "BF16_EXPIDX":  {"id": 9,  "bits": 12, "blk": 1,  "ratio": 1.33, "xout_gbs": 85.3, "lossy_codec": True},
-    "BF16":         {"id": 10, "bits": 16, "blk": 1,  "ratio": 1.00, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP4_PAL3B":   {"id": 0,  "bits": 3,   "blk": 32, "ratio": 4.92, "xout_gbs": 85.3, "lossy_codec": True},
+    "MXFP4_DENSE":   {"id": 4,  "bits": 4,   "blk": 32, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP4_CH_MIX":  {"id": 4,  "bits": 4.1, "blk": 32, "ratio": 3.68, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP4_CH_MIX5": {"id": 4,  "bits": 4.4, "blk": 32, "ratio": 3.42, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP4_6_HYB":   {"id": 2,  "bits": 4.65,"blk": 32, "ratio": 3.28, "xout_gbs": 68.3, "lossy_codec": False},
+    "ZP_INT4_B64":   {"id": 4,  "bits": 4,   "blk": 64, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP6_E2M3":    {"id": 2,  "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
+    "ZP_INT6":       {"id": 11, "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
+    "MXFP8_EXPIDX":  {"id": 3,  "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": True},
+    "MXFP8_E4M3":    {"id": 8,  "bits": 8,   "blk": 32, "ratio": 1.94, "xout_gbs": 64.0, "lossy_codec": False},
+    "BF16_EXPIDX":   {"id": 9,  "bits": 12,  "blk": 1,  "ratio": 1.33, "xout_gbs": 85.3, "lossy_codec": True},
+    "BF16":          {"id": 10, "bits": 16,  "blk": 1,  "ratio": 1.00, "xout_gbs": 64.0, "lossy_codec": False},
 }
 
 # Candidate order: highest compression -> highest accuracy (auto-picks smallest meeting target!)
@@ -51,6 +54,9 @@ CANDIDATE_ORDER = [
     "MXFP4_PAL3B",
     "ZP_INT4_B64",
     "MXFP4_DENSE",
+    "MXFP4_CH_MIX",
+    "MXFP4_CH_MIX5",
+    "MXFP4_6_HYB",
     "MXFP6_E2M3",
     "ZP_INT6",
     "MXFP8_EXPIDX",
@@ -194,6 +200,34 @@ def eval_joint_quant_codec(
 
     if fmt in ("MXFP4_DENSE", "ZP_INT4_B64"):
         q = np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0
+    elif fmt in ("MXFP4_CH_MIX", "MXFP4_CH_MIX5"):
+        # Channel-wise outlier mixed precision: keep top-1% or top-5% highest-energy channels at MXFP8, rest at MXFP4
+        pct = 0.05 if fmt == "MXFP4_CH_MIX5" else 0.01
+        q4 = np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0
+        q8 = np.clip(np.round(norm * 127.0), -127, 127) / 127.0
+        q = q4.copy()
+        if orig.ndim >= 2 and orig.shape[-1] >= 16:
+            ch_e = np.sum(orig.reshape(-1, orig.shape[-1]) ** 2, axis=0)
+            k_hot = max(1, int(math.ceil(ch_e.size * pct)))
+            hot_idx = np.argsort(-ch_e)[:k_hot]
+            hot_mask_2d = np.zeros((orig.reshape(-1, orig.shape[-1]).shape), dtype=bool)
+            hot_mask_2d[:, hot_idx] = True
+            hot_flat = hot_mask_2d.reshape(-1)
+            if pad:
+                hot_flat = np.pad(hot_flat, (0, pad))
+            hot_b = hot_flat.reshape(norm.shape)
+            q[hot_b] = q8[hot_b]
+            lut_info = {"outlier_ch_pct": pct * 100.0, "hot_channels": int(k_hot)}
+    elif fmt == "MXFP4_6_HYB":
+        # Block-wise AWQ/MSE mixed 4b/6b: promote top-20% highest-4b-MSE blocks to lossless MXFP6_E2M3
+        q4 = np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0
+        q6 = np.clip(np.round((norm + 1.0) * 31.5), 0, 63) / 31.5 - 1.0
+        q = q4.copy()
+        blk_mse = np.sum(((norm - q4) * scale) ** 2, axis=1)
+        k_blk = max(1, int(math.ceil(blk_mse.size * 0.20)))
+        hot_blk = np.argsort(-blk_mse)[:k_blk]
+        q[hot_blk] = q6[hot_blk]
+        lut_info = {"mxfp6_blk_pct": 20.0, "hot_blocks": int(k_blk), "total_blocks": int(blk_mse.size)}
     elif fmt == "MXFP4_PAL3B":
         # Joint calibration: MSE-optimal 8-level palette (`pal3_lut[8]`)
         nflat = norm.reshape(-1)
@@ -247,7 +281,45 @@ def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
         scale = np.exp2((exp.astype(np.float32) - 127.0)).reshape(-1, 1)
         norm = np.clip(bmat / np.maximum(scale, 1e-8), -1.0, 1.0)
         bits = meta["bits"]
-        if bits == 4:
+        if fmt == "MXFP4_6_HYB":
+            # Pack 80% blocks in 4-bit MXFP4 + top-20% highest-MSE blocks in 6-bit MXFP6
+            q4 = np.clip(np.round((norm + 1.0) * 7.5), 0, 15).astype(np.uint8)
+            q6 = np.clip(np.round((norm + 1.0) * 31.5), 0, 63).astype(np.uint8)
+            q4_f = (np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0)
+            blk_mse = np.sum(((norm - q4_f) * scale) ** 2, axis=1)
+            k_blk = max(1, int(math.ceil(blk_mse.size * 0.20)))
+            hot_mask = np.zeros(blk_mse.size, dtype=bool)
+            hot_mask[np.argsort(-blk_mse)[:k_blk]] = True
+            q4_flat = q4[~hot_mask].reshape(-1)
+            if q4_flat.size % 2:
+                q4_flat = np.pad(q4_flat, (0, 1))
+            p4 = ((q4_flat[0::2] & 0x0F) | ((q4_flat[1::2] & 0x0F) << 4)).tobytes()
+            q6_flat = q6[hot_mask].reshape(-1)
+            pad6 = (-q6_flat.size) % 4
+            if pad6:
+                q6_flat = np.pad(q6_flat, (0, pad6))
+            q6_4 = q6_flat.reshape(-1, 4)
+            v6 = (
+                q6_4[:, 0].astype(np.uint32)
+                | (q6_4[:, 1].astype(np.uint32) << 6)
+                | (q6_4[:, 2].astype(np.uint32) << 12)
+                | (q6_4[:, 3].astype(np.uint32) << 18)
+            )
+            p6 = b"".join(int(x).to_bytes(3, "little") for x in v6)
+            bitmap = np.packbits(hot_mask.astype(np.uint8)).tobytes()
+            payload = bitmap + p4 + p6
+        elif fmt in ("MXFP4_CH_MIX", "MXFP4_CH_MIX5"):
+            # Pack base 4-bit MXFP4 + sideband 8-bit MXFP8 for top-1% or top-5% outlier channels
+            pct = 0.05 if fmt == "MXFP4_CH_MIX5" else 0.01
+            q4 = np.clip(np.round((norm + 1.0) * 7.5), 0, 15).astype(np.uint8).reshape(-1)
+            if q4.size % 2:
+                q4 = np.pad(q4, (0, 1))
+            p4 = ((q4[0::2] & 0x0F) | ((q4[1::2] & 0x0F) << 4)).tobytes()
+            n_ch = arr.shape[-1] if arr.ndim >= 2 else 1
+            k_hot = max(1, int(math.ceil(n_ch * pct)))
+            hot_bytes = int(math.ceil(arr.size * (k_hot / max(n_ch, 1))))
+            payload = p4 + (b"\x00" * hot_bytes)
+        elif bits == 4:
             q = np.clip(np.round((norm + 1.0) * 7.5), 0, 15).astype(np.uint8).reshape(-1)
             if q.size % 2:
                 q = np.pad(q, (0, 1))
@@ -307,10 +379,16 @@ def _pick_target_driven_format(
         return "BF16", res
 
     tgt = POLICY_TARGETS[policy]
-    is_hot = (t.role in ("attention", "residual_or_head") or awq_sal >= 0.08)
+    # Use role-based sensitivity for the full-tensor SQNR bonus; AWQ outliers are
+    # handled efficiently by Mixed-Type formats (MXFP4_CH_MIX / MXFP4_CH_MIX5 / MXFP4_6_HYB)
+    # without forcing bulk FFN tensors straight to uniform 6b/8b.
+    is_hot = t.role in ("attention", "residual_or_head")
     bonus = tgt["attn_bonus_db"] if is_hot else 0.0
     req_sqnr = tgt["min_sqnr_db"] + bonus
     req_cos = tgt["attn_min_cos"] if is_hot else tgt["min_cos"]
+    if not is_hot and awq_sal >= 0.12 and policy in ("balanced", "auto"):
+        req_sqnr = max(req_sqnr, tgt["min_sqnr_db"] + 1.5)
+        req_cos = max(req_cos, tgt["min_cos"] + 0.002)
 
     best_res: dict[str, Any] | None = None
     for cand in CANDIDATE_ORDER:
@@ -324,9 +402,13 @@ def _pick_target_driven_format(
 
 
 def compare_codecs_on_tensor(arr: np.ndarray, smooth_alpha: float = 0.5) -> list[dict[str, Any]]:
-    """Measure Lossless vs Lossy codecs side-by-side on a real weight tensor."""
+    """Measure Lossless vs Lossy vs Mixed-Type codecs side-by-side on a real weight tensor."""
     rows = []
-    for fmt in ["MXFP4_PAL3B", "MXFP4_DENSE", "ZP_INT4_B64", "MXFP6_E2M3", "ZP_INT6", "MXFP8_EXPIDX", "MXFP8_E4M3", "BF16_EXPIDX", "BF16"]:
+    for fmt in [
+        "MXFP4_PAL3B", "MXFP4_DENSE", "MXFP4_CH_MIX", "MXFP4_CH_MIX5",
+        "MXFP4_6_HYB", "ZP_INT4_B64", "MXFP6_E2M3", "ZP_INT6",
+        "MXFP8_EXPIDX", "MXFP8_E4M3", "BF16_EXPIDX", "BF16",
+    ]:
         r0 = eval_joint_quant_codec(arr, fmt, smooth_alpha=0.0)
         r1 = eval_joint_quant_codec(arr, fmt, smooth_alpha=smooth_alpha)
         best = r1 if r1["sqnr_db"] > r0["sqnr_db"] + 0.1 else r0
