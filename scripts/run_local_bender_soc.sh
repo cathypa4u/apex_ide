@@ -14,6 +14,17 @@ set -euo pipefail
 
 CFG="${1:-configs/system_4pod_hbm_1024g.yaml}"
 
+echo "[0/4] Ensure floogen (from third_party/FlooNoC) is installed in active Python"
+if ! python3 -c "import floogen.cli" 2>/dev/null; then
+  if command -v uv >/dev/null; then
+    uv pip install --python "$(which python3)" networkx mako ruamel.yaml pydantic
+    uv pip install --python "$(which python3)" --no-deps -e third_party/FlooNoC
+  else
+    python3 -m pip install networkx mako ruamel.yaml pydantic
+    python3 -m pip install --no-deps -e third_party/FlooNoC
+  fi
+fi
+
 echo "[1/4] Regenerate SSOT RTL / Headers / Split FlooGen NoCs ($CFG)"
 make gen-system CFG="$CFG"
 make gen-floogen CFG="$CFG"
@@ -21,10 +32,12 @@ make gen-floogen CFG="$CFG"
 echo "[2/4] Check required local tools (bender, verilator, cmake, g++)"
 command -v verilator >/dev/null || { echo "ERROR: install verilator"; exit 1; }
 command -v cmake >/dev/null     || { echo "ERROR: install cmake"; exit 1; }
+export PATH="$HOME/.local/bin:$PATH"
 if ! command -v bender >/dev/null; then
-  echo "INFO: bender not found. Install via:"
-  echo "  curl --proto '=https' --tlsv1.2 -sSf https://pulp-platform.github.io/bender/init | bash"
-  exit 1
+  echo "INFO: installing bender v0.28.1 into ~/.local/bin ..."
+  mkdir -p "$HOME/.local/bin"
+  curl -fsSL "https://github.com/pulp-platform/bender/releases/download/v0.28.1/bender-0.28.1-x86_64-linux-gnu-ubuntu22.04.tar.gz" | tar -xz -C "$HOME/.local/bin"
+  chmod +x "$HOME/.local/bin/bender"
 fi
 
 echo "[3/4] Build upstream DRAMsim3 & resolve FlooNoC / CVA6 Bender dependencies"
@@ -33,7 +46,17 @@ if [ ! -f third_party/DRAMsim3/libdramsim3.so ]; then
   cmake --build third_party/DRAMsim3/build -j
   cp third_party/DRAMsim3/build/libdramsim3.so third_party/DRAMsim3/
 fi
-(cd third_party/FlooNoC && bender checkout && bender script verilator -t rtl > ../../build/floonoc_verilator.f)
+(
+  cd third_party/FlooNoC
+  if ! bender checkout; then
+    for pair in "axi-*:0ccc838fe06aeeb857eb83c6be9a915c4bf99566" "idma-*:78ab25f13a88658be3f7b4d1d7b1074effaf42eb"; do
+      pat="${pair%%:*}"; sha="${pair##*:}"
+      for d in .bender/git/db/$pat; do [ -d "$d" ] && git -C "$d" fetch origin "$sha" || true; done
+    done
+    bender checkout
+  fi
+  bender script verilator -t rtl > ../../build/floonoc_verilator.f
+)
 if [ -d third_party/cva6 ]; then
   (cd third_party/cva6 && bender checkout && bender script verilator -t rtl > ../../build/cva6_verilator.f)
 fi
