@@ -141,7 +141,8 @@ make verify-ssot
 | `make apex-cc-demo` | **PASS** | **Bypass #1 (`byp1_in_flight` + `act_stat_cyc * 3 // 2 = 24` beat)** + **MXFP E8M0 + AWQ + SmoothQuant(`α=0.5`)**:<br>• `custom_mlp_3layer`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`)<br>• `llama_gqa_block`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Conflicts `309→217`), **`2.17×` · `SQNR 38.46 dB` · `min Cos 0.999463`** |
 | `apex_system_top_gen.sv` | **PASS** | `.cmd_valid_i(1'b0)` tie-off 및 `coll_out_unused` 제거, **실제 Host/CVA6 및 Collective 포트 노출** (`third_party/cva6` 클론 완료) |
 | `make sim-pod-seq` | **PASS** | HeMAiA+MAGIA 위 경량 Loop Dispatcher (레이어 수/Pod 마스크/Collective 트리거만 반복): **`28 cyc`** · Yosys 0.33: **`533 cells`**, `100 FFs`, **`LTP=18`** |
-| `make sim-dramsim3` | **PASS** | 실제 upstream **`libdramsim3.so`** 연동:<br>• `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**<br>• `LPDDR4_8Gb_x16_2400`: Weight Seq `9.14 GB/s (47.4%)`, KV Stride `9.43 GB/s (48.9%)` |
+| `floo_apex_u_noc + DRAMsim3` | **PASS** | **실제 `floo_apex_u_noc` (`5× floo_nw_chimney` + `4× floo_nw_router`) + `libdramsim3.so` Verilator PASS**:<br>• `HBM2_8Gb_x128`: `32×64B` **`99 cyc`** (`20.69 GB/s` cold burst, `DRAM_Done=32`)<br>• `LPDDR4_8Gb_x16_2400`: `32×64B` **`295 cyc`** (`6.94 GB/s`, HBM2 **2.98×↑**) |
+| `make sim-dramsim3` | **PASS** | standalone `libdramsim3.so`: `HBM2` Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`** |
 | `apex_rt_sync_wfe()` | **PASS** | `APEX_RT_EVT_BASE` 버그 수정 (`0x00104000 → 0x001030D0`), **`-DAPEX_RT_USE_WFE=1` Dual-CV32E40X RTL 회귀 PASS** (`custom_mlp_3layer`: `243c → 151c`, **1.61×**, DecOpt `187c`, **1.30×**) |
 | `run_gvsoc_mh_layer.py` | **PASS** | **v57 계층형 NoC/D2D 정합성**: 4-Pod `524.3 TOPS`, `Pod-NoC U:2/C:1 (192 GB/s/edge)`, `Sys-NoC U:2/C:1 (192 GB/s/edge)`, `D2D_UCIE AR=120c/L` |
 

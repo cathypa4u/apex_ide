@@ -58,3 +58,19 @@ make apex-cc-demo
 | `llama_gqa_block.onnx` | **7 / 3 ops** | **`2.17×` / `38.46 dB` (`cos≥0.999463`)** | 453 cyc | **422 cyc (`1.07×`, 84.1% GEMM)** | **452 cyc (`1.00×`, 87.6% GEMM)** | **`309 → 217`** |
 
 - **`-DAPEX_RT_USE_WFE=1` 회귀 (`custom_mlp_3layer.onnx`):** **`243c → 151c` (1.61×)**, DecOpt **`187c` (1.30×)** (`WFE_RTL_EXIT=0`).
+
+---
+
+## 4. Joint Quantization + LUT 캘리브레이션 실측 (`llama_gqa_block.onnx`, `w_q_proj`)
+
+| 포맷 | 비트 | 압축률 | 코덱 성격 | xDMA Out | SQNR (dB) | Cosine | SmoothQuant |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: | :---: |
+| `MXFP4_PAL3B` (`pal3_lut[8]`) | 3b | `4.92×` | **LOSSY** | `85.3 GB/s` | `13.91 dB` | `0.979479` | True |
+| `ZP_INT4_B64` | 4b | `3.76×` | Lossless | `64.0 GB/s` | `16.23 dB` | `0.988403` | True |
+| `MXFP4_DENSE` | 4b | `3.76×` | **Lossless** | `64.0 GB/s` | **`17.49 dB`** | **`0.991267`** | True |
+| `MXFP8_EXPIDX` (`exp8_lut[4]`) | 6b | `2.56×` | **LOSSY** | `85.3 GB/s` | `23.92 dB` | `0.997981` | True |
+| `MXFP6_E2M3` | 6b | `2.56×` | **Lossless** | **`85.3 GB/s`** | **`29.86 dB`** | **`0.999485`** | True |
+| `ZP_INT6` | 6b | `2.56×` | **Lossless** | **`85.3 GB/s`** | **`29.86 dB`** | **`0.999485`** | True |
+| `MXFP8_E4M3` | 8b | `1.94×` | **Lossless** | `64.0 GB/s` | **`42.06 dB`** | **`0.999969`** | True |
+| `BF16_EXPIDX` (`exp16_lut[8]`) | 12b | `1.33×` | **LOSSY** | `85.3 GB/s` | `11.17 dB` | `0.962328` | False |
+| `BF16` | 16b | `1.00×` | Lossless | `64.0 GB/s` | `49.56 dB` | `0.999999` | False |

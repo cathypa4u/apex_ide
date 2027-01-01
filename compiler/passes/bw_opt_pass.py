@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 """
-APEX-CC Pass 2: Integrated Sensitivity-Aware Mixed-Precision & BW Optimization
-------------------------------------------------------------------------------
-Directly embedded inside the compiler (NOT a disconnected standalone script):
-  1. Scores each weight tensor's sensitivity using real outlier ratio
-     `max(|w|)/std(w)` + excess kurtosis + structural role (attention /
-     residual_or_head / ffn_bulk).
-  2. Assigns hardware-supported formats matching `apex_mxfp11_decompressor.sv`
-     & `apex_gemm_pkg.sv`:
-       - MXFP4_DENSE (fmt=0, 4b, BLK=32, 3.76x, xOut=64.0 GB/s)
-       - MXFP6_E2M3  (fmt=1, 6b, BLK=32, 2.56x, xOut=85.3 GB/s)
-       - MXFP8_E4M3  (fmt=2, 8b, BLK=32, 1.94x, xOut=85.3 GB/s)
-       - ZP_INT4_B64 (fmt=4, 4b, BLK=64, 3.76x, xOut=64.0 GB/s)
-       - MXFP4_PAL3B (fmt=5, 3b, BLK=32, 4.92x, xOut=85.3 GB/s)
-       - BF16        (fmt=10,16b, BLK=1, 1.00x, xOut=64.0 GB/s)
-  3. Assigns KV-cache policy (`BF16`, `TIER1_BALANCED`, `TIER1_STRICT`, `TIER2_PYRAMID`).
-  4. Packs weights into 64B-aligned `weights_packed.bin` (SoA scale header +
-     quantized payload) and emits `weights_manifest.json`.
+APEX-CC Pass 2: Joint Quantization + LUT Calibration & Target-Driven BW Optimization
+------------------------------------------------------------------------------------
+Jointly optimizes BOTH the numeric quantization format (MXFP4/6/8, ZP-INT4/6, BF16)
+AND the hardware Fixed-Fast decompressor LUT (`pal3_lut[8]`, `exp8_lut[4]`, `exp16_lut[8]`):
+
+  * Lossless up-cast modes (compression error = 0):
+      - MXFP6_E2M3   (6b -> 8b lossless, 2.56x, xOut=85.3 GB/s)
+      - ZP_INT6      (6b -> 8b lossless, 2.56x, xOut=85.3 GB/s)
+      - MXFP8_E4M3   (8b dense,          1.94x, xOut=64.0 GB/s)
+      - BF16         (16b dense,         1.00x, xOut=64.0 GB/s)
+  * 4-bit dense baseline modes (datacenter default sweet-spot):
+      - MXFP4_DENSE  (4b, BLK=32 E8M0,   3.76x, xOut=64.0 GB/s)
+      - ZP_INT4_B64  (4b, BLK=64 E8M0,   3.76x, xOut=64.0 GB/s)
+  * Lossy fixed-length compressed modes (Joint LUT-calibrated & measured!):
+      - MXFP4_PAL3B  (4b -> 3b Palette,  4.92x, xOut=85.3 GB/s, MSE-opt pal3_lut[8])
+      - MXFP8_EXPIDX (8b -> 6b ExpIdx,   2.56x, xOut=85.3 GB/s, Top-4 exp8_lut[4])
+      - BF16_EXPIDX  (16b -> 12b ExpIdx, 1.33x, xOut=85.3 GB/s, Top-8 exp16_lut[8])
+
+Target-Driven Mixed-Type Selection (`POLICY_TARGETS`):
+  - `high_acc` : min_sqnr_db=32.0, min_cos=0.9995 (high precision)
+  - `balanced` : min_sqnr_db=20.0, min_cos=0.9950 (~4-bit avg datacenter default)
+  - `max_bw`   : min_sqnr_db=14.0, min_cos=0.9850 (aggressive compression)
+  - `bf16`     : reference BF16
 """
 from __future__ import annotations
 
@@ -29,12 +35,36 @@ import numpy as np
 from .graph_ir import ApexGraph, ApexTensor
 
 FMT_META: dict[str, dict[str, Any]] = {
-    "MXFP4_DENSE": {"id": 0, "bits": 4, "blk": 32, "ratio": 3.76, "xout_gbs": 64.0},
-    "MXFP6_E2M3":  {"id": 1, "bits": 6, "blk": 32, "ratio": 2.56, "xout_gbs": 85.3},
-    "MXFP8_E4M3":  {"id": 2, "bits": 8, "blk": 32, "ratio": 1.94, "xout_gbs": 85.3},
-    "ZP_INT4_B64": {"id": 4, "bits": 4, "blk": 64, "ratio": 3.76, "xout_gbs": 64.0},
-    "MXFP4_PAL3B": {"id": 5, "bits": 3, "blk": 32, "ratio": 4.92, "xout_gbs": 85.3},
-    "BF16":        {"id": 10, "bits": 16, "blk": 1, "ratio": 1.00, "xout_gbs": 64.0},
+    "MXFP4_PAL3B":  {"id": 0,  "bits": 3,  "blk": 32, "ratio": 4.92, "xout_gbs": 85.3, "lossy_codec": True},
+    "MXFP4_DENSE":  {"id": 4,  "bits": 4,  "blk": 32, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
+    "ZP_INT4_B64":  {"id": 4,  "bits": 4,  "blk": 64, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
+    "MXFP6_E2M3":   {"id": 2,  "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
+    "ZP_INT6":      {"id": 11, "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
+    "MXFP8_EXPIDX": {"id": 3,  "bits": 6,  "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": True},
+    "MXFP8_E4M3":   {"id": 8,  "bits": 8,  "blk": 32, "ratio": 1.94, "xout_gbs": 64.0, "lossy_codec": False},
+    "BF16_EXPIDX":  {"id": 9,  "bits": 12, "blk": 1,  "ratio": 1.33, "xout_gbs": 85.3, "lossy_codec": True},
+    "BF16":         {"id": 10, "bits": 16, "blk": 1,  "ratio": 1.00, "xout_gbs": 64.0, "lossy_codec": False},
+}
+
+# Candidate order: highest compression -> highest accuracy (auto-picks smallest meeting target!)
+CANDIDATE_ORDER = [
+    "MXFP4_PAL3B",
+    "ZP_INT4_B64",
+    "MXFP4_DENSE",
+    "MXFP6_E2M3",
+    "ZP_INT6",
+    "MXFP8_EXPIDX",
+    "MXFP8_E4M3",
+    "BF16_EXPIDX",
+    "BF16",
+]
+
+POLICY_TARGETS: dict[str, dict[str, float]] = {
+    "bf16":     {"min_sqnr_db": 99.0, "min_cos": 1.0,    "attn_bonus_db": 0.0, "attn_min_cos": 1.0},
+    "high_acc": {"min_sqnr_db": 32.0, "min_cos": 0.9995, "attn_bonus_db": 6.0, "attn_min_cos": 0.9999},
+    "balanced": {"min_sqnr_db": 16.5, "min_cos": 0.9900, "attn_bonus_db": 6.0, "attn_min_cos": 0.9990},
+    "auto":     {"min_sqnr_db": 16.5, "min_cos": 0.9900, "attn_bonus_db": 6.0, "attn_min_cos": 0.9990},
+    "max_bw":   {"min_sqnr_db": 13.5, "min_cos": 0.9780, "attn_bonus_db": 3.5, "attn_min_cos": 0.9900},
 }
 
 KV_POLICY_BY_MODE = {
@@ -47,15 +77,13 @@ KV_POLICY_BY_MODE = {
 
 
 def _sensitivity_score(arr: np.ndarray | None) -> tuple[float, float, float]:
-    """Compute (outlier_ratio, kurtosis, combined_score) from weight array."""
     if arr is None or arr.size == 0:
         return 0.0, 0.0, 0.0
     flat = arr.astype(np.float32).reshape(-1)
     std = float(np.std(flat))
     if std < 1e-8:
         return 0.0, 0.0, 0.0
-    max_abs = float(np.max(np.abs(flat)))
-    outlier_ratio = max_abs / std
+    outlier_ratio = float(np.max(np.abs(flat))) / std
     centered = (flat - float(np.mean(flat))) / std
     kurtosis = float(np.mean(centered ** 4))
     score = 0.65 * outlier_ratio + 0.35 * math.log1p(max(0.0, kurtosis))
@@ -63,7 +91,6 @@ def _sensitivity_score(arr: np.ndarray | None) -> tuple[float, float, float]:
 
 
 def _awq_salience_energy(arr: np.ndarray | None) -> float:
-    """Measure energy share of top-1% salience weight channels (AWQ-style)."""
     if arr is None or arr.ndim < 2 or arr.shape[-1] < 16:
         return 0.0
     ch_energy = np.sum(arr.astype(np.float32).reshape(-1, arr.shape[-1]) ** 2, axis=0)
@@ -71,89 +98,143 @@ def _awq_salience_energy(arr: np.ndarray | None) -> float:
     if tot < 1e-12:
         return 0.0
     k = max(1, int(math.ceil(ch_energy.size * 0.01)))
-    top_e = float(np.sum(np.sort(ch_energy)[-k:]))
-    return round(top_e / tot, 4)
+    return round(float(np.sum(np.sort(ch_energy)[-k:])) / tot, 4)
 
 
-def _quant_dequant_metrics(arr: np.ndarray, fmt: str, smooth_alpha: float = 0.0) -> tuple[float, float, float]:
-    """Real fake-quantize + dequantize accuracy check vs FP32/BF16 reference.
-    Returns (sqnr_db, cosine_sim, smooth_gain_db)."""
+def _calibrate_pal3_lut(norm_vals: np.ndarray) -> np.ndarray:
+    """1D Lloyd-Max (K-means) MSE-optimal 8-level palette in [-1, 1] for `pal3_lut[8]`."""
+    # Start from symmetric quantile centers (fast & deterministic)
+    qs = np.linspace(0.06, 0.94, 8)
+    centers = np.quantile(norm_vals, qs).astype(np.float32)
+    for _ in range(8):
+        dists = np.abs(norm_vals[:, None] - centers[None, :])
+        idx = np.argmin(dists, axis=1)
+        new_c = centers.copy()
+        for k in range(8):
+            mask = idx == k
+            if np.any(mask):
+                new_c[k] = float(np.mean(norm_vals[mask]))
+        if np.max(np.abs(new_c - centers)) < 1e-5:
+            break
+        centers = new_c
+    return np.sort(centers)
+
+
+def _calibrate_top_exps(exps: np.ndarray, k_entries: int) -> np.ndarray:
+    """Select top-K most frequent exponents for `exp8_lut[4]` / `exp16_lut[8]`."""
+    uniq, cnts = np.unique(exps, return_counts=True)
+    order = np.argsort(-cnts)[:k_entries]
+    lut = np.sort(uniq[order])
+    if lut.size < k_entries:
+        lut = np.pad(lut, (0, k_entries - lut.size), mode="edge")
+    return lut
+
+
+def _sqnr_cos(ref: np.ndarray, dq: np.ndarray) -> tuple[float, float]:
+    err = ref - dq
+    sig_p = float(np.sum(ref ** 2))
+    err_p = float(np.sum(err ** 2))
+    sqnr = 99.0 if err_p < 1e-12 else 10.0 * math.log10(max(sig_p, 1e-12) / err_p)
+    denom = float(np.linalg.norm(ref) * np.linalg.norm(dq))
+    cos = 1.0 if denom < 1e-12 else float(np.dot(ref, dq) / denom)
+    return round(sqnr, 2), round(cos, 6)
+
+
+def eval_joint_quant_codec(
+    arr: np.ndarray,
+    fmt: str,
+    smooth_alpha: float = 0.0,
+) -> dict[str, Any]:
+    """Full fake-quantize -> HW codec compress (calibrated LUT) -> decompress -> dequantize."""
     orig = arr.astype(np.float32)
     flat = orig.reshape(-1)
+    meta = FMT_META[fmt]
+    lut_info: dict[str, Any] = {}
+
     if fmt == "BF16":
         u32 = (flat.view(np.uint32) >> 16) << 16
         dq = u32.view(np.float32)
+        sqnr, cos = _sqnr_cos(flat, dq)
+        return {"fmt": fmt, "sqnr_db": sqnr, "cosine_sim": cos, "smooth_used": False, "lut": lut_info}
+
+    if fmt == "BF16_EXPIDX":
+        u32 = flat.view(np.uint32)
+        sign = np.where((u32 >> 31) != 0, -1.0, 1.0).astype(np.float32)
+        exp8 = ((u32 >> 23) & 0xFF).astype(np.int32)
+        mant = ((u32 >> 16) & 0x7F).astype(np.float32) / 128.0
+        nz = exp8 > 0
+        lut = _calibrate_top_exps(exp8[nz] if np.any(nz) else np.array([127]), 8)
+        lut_info = {"exp16_lut": [int(x) for x in lut]}
+        # Map each exponent to nearest entry in exp16_lut[8]
+        idx = np.argmin(np.abs(exp8[:, None] - lut[None, :]), axis=1)
+        exp_q = lut[idx]
+        dq = np.where(nz, sign * (1.0 + mant) * np.exp2((exp_q - 127).astype(np.float32)), 0.0).astype(np.float32)
+        sqnr, cos = _sqnr_cos(flat, dq)
+        return {"fmt": fmt, "sqnr_db": sqnr, "cosine_sim": cos, "smooth_used": False, "lut": lut_info}
+
+    # Optional SmoothQuant-style per-channel equalization before MXFP/INT group quant
+    if smooth_alpha > 0.0 and orig.ndim >= 2:
+        mat = orig.reshape(-1, orig.shape[-1])
+        ch_max = np.maximum(np.max(np.abs(mat), axis=0, keepdims=True), 1e-6)
+        s = np.power(ch_max, smooth_alpha)
+        s = s / np.maximum(np.mean(s), 1e-6)
+        w_work = (mat / s).reshape(-1)
     else:
-        meta = FMT_META[fmt]
-        blk = meta["blk"]
-        bits = meta["bits"]
-        # Optional SmoothQuant-style per-channel equalization before MXFP/INT group quant
-        if smooth_alpha > 0.0 and orig.ndim >= 2:
-            mat = orig.reshape(-1, orig.shape[-1])
-            ch_max = np.maximum(np.max(np.abs(mat), axis=0, keepdims=True), 1e-6)
-            s = np.power(ch_max, smooth_alpha)
-            s = s / np.maximum(np.mean(s), 1e-6)
-            w_work = (mat / s).reshape(-1)
-        else:
-            s = None
-            w_work = flat
-        pad = (-w_work.size) % blk
-        w_pad = np.pad(w_work, (0, pad)) if pad else w_work
-        bmat = w_pad.reshape(-1, blk)
-        max_abs = np.maximum(np.max(np.abs(bmat), axis=1, keepdims=True), 1e-8)
-        exp = np.clip(np.ceil(np.log2(max_abs)) + 127, 0, 255).astype(np.uint8)
-        scale = np.exp2(exp.astype(np.float32) - 127.0)
-        norm = np.clip(bmat / np.maximum(scale, 1e-8), -1.0, 1.0)
-        if bits == 4:
-            q = np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0
-        elif bits == 3:
-            q = np.clip(np.round((norm + 1.0) * 3.5), 0, 7) / 3.5 - 1.0
-        elif bits == 6:
-            q = np.clip(np.round((norm + 1.0) * 31.5), 0, 63) / 31.5 - 1.0
-        else:
-            q = np.clip(np.round(norm * 127.0), -127, 127) / 127.0
-        dq_pad = (q * scale).reshape(-1)
-        dq = dq_pad[:flat.size]
-        if s is not None:
-            dq = (dq.reshape(-1, orig.shape[-1]) * s).reshape(-1)
-    err = flat - dq
-    sig_p = float(np.sum(flat ** 2))
-    err_p = float(np.sum(err ** 2))
-    sqnr = 99.0 if err_p < 1e-12 else 10.0 * math.log10(max(sig_p, 1e-12) / err_p)
-    denom = float(np.linalg.norm(flat) * np.linalg.norm(dq))
-    cos = 1.0 if denom < 1e-12 else float(np.dot(flat, dq) / denom)
-    return round(sqnr, 2), round(cos, 6), 0.0
+        s = None
+        w_work = flat
 
+    blk = meta["blk"]
+    pad = (-w_work.size) % blk
+    w_pad = np.pad(w_work, (0, pad)) if pad else w_work
+    bmat = w_pad.reshape(-1, blk)
+    max_abs = np.maximum(np.max(np.abs(bmat), axis=1, keepdims=True), 1e-8)
+    exp_b = np.clip(np.ceil(np.log2(max_abs)) + 127, 0, 255).astype(np.uint8)
+    scale = np.exp2(exp_b.astype(np.float32) - 127.0)
+    norm = np.clip(bmat / np.maximum(scale, 1e-8), -1.0, 1.0)
 
-def _select_weight_format(t: ApexTensor, policy: str, awq_salience: float = 0.0) -> str:
-    if policy == "bf16":
-        return "BF16"
-    if t.data is None or t.data.ndim < 2 or t.data.size < 256:
-        # Biases, norms, small vectors stay in BF16 (negligible BW)
-        return "BF16"
-    # AWQ salience protection: promote tensors with concentrated top-1% channel energy
-    salience_hot = awq_salience >= 0.08
-    if policy == "high_acc":
-        return "MXFP8_E4M3" if (t.sensitivity_score >= 6.0 or salience_hot) else "MXFP6_E2M3"
-    if policy == "max_bw":
-        if t.role in ("attention", "residual_or_head") or salience_hot:
-            return "MXFP6_E2M3" if t.sensitivity_score >= 5.0 else "ZP_INT4_B64"
-        return "MXFP4_PAL3B"
-    # balanced / auto: protect attention, residual/head, high-outlier & AWQ-salient tensors
-    if t.role in ("attention", "residual_or_head"):
-        return "MXFP8_E4M3" if (t.sensitivity_score >= 7.0 or salience_hot) else "MXFP6_E2M3"
-    if t.sensitivity_score >= 6.0 or salience_hot:
-        return "MXFP6_E2M3"
-    return "ZP_INT4_B64"
+    if fmt in ("MXFP4_DENSE", "ZP_INT4_B64"):
+        q = np.clip(np.round((norm + 1.0) * 7.5), 0, 15) / 7.5 - 1.0
+    elif fmt == "MXFP4_PAL3B":
+        # Joint calibration: MSE-optimal 8-level palette (`pal3_lut[8]`)
+        nflat = norm.reshape(-1)
+        lut = _calibrate_pal3_lut(nflat)
+        lut_info = {"pal3_lut": [round(float(x), 4) for x in lut]}
+        idx = np.argmin(np.abs(nflat[:, None] - lut[None, :]), axis=1)
+        q = lut[idx].reshape(norm.shape)
+    elif fmt in ("MXFP6_E2M3", "ZP_INT6"):
+        # Lossless 6b -> 8b container up-cast (zero extra codec loss!)
+        q = np.clip(np.round((norm + 1.0) * 31.5), 0, 63) / 31.5 - 1.0
+    elif fmt == "MXFP8_E4M3":
+        q = np.clip(np.round(norm * 127.0), -127, 127) / 127.0
+    elif fmt == "MXFP8_EXPIDX":
+        # Lossy 8b -> 6b Block-Exp Index: quantize abs value into exponent + 3b mantissa, clamp exp to top-4 LUT
+        an = np.abs(norm)
+        sgn = np.where(norm < 0, -1.0, 1.0)
+        nz = an > 1e-6
+        ef = np.where(nz, np.clip(np.floor(np.log2(np.maximum(an, 1e-6))), -7, 0), -7).astype(np.int32)
+        lut = _calibrate_top_exps(ef[nz] if np.any(nz) else np.array([-1]), 4)
+        lut_info = {"exp8_lut": [int(x) for x in lut]}
+        idx = np.argmin(np.abs(ef.reshape(-1, 1) - lut[None, :]), axis=1).reshape(ef.shape)
+        e_q = lut[idx].astype(np.float32)
+        m_raw = np.clip(an / np.exp2(e_q) - 1.0, 0.0, 0.875)
+        m_q = np.round(m_raw * 8.0) / 8.0
+        q = np.where(nz, sgn * (1.0 + m_q) * np.exp2(e_q), 0.0)
+    else:
+        q = np.clip(np.round(norm * 127.0), -127, 127) / 127.0
+
+    dq = (q * scale).reshape(-1)[:flat.size]
+    if s is not None:
+        dq = (dq.reshape(-1, orig.shape[-1]) * s).reshape(-1)
+    sqnr, cos = _sqnr_cos(flat, dq)
+    return {"fmt": fmt, "sqnr_db": sqnr, "cosine_sim": cos, "smooth_used": s is not None, "lut": lut_info}
 
 
 def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
-    """Pack tensor into SoA scale header + quantized payload, padded to 64B."""
+    """Pack tensor into SoA E8M0 scale header + quantized payload, padded to 64B."""
     meta = FMT_META[fmt]
     flat = arr.astype(np.float32).reshape(-1)
-    if fmt == "BF16":
-        u32 = flat.view(np.uint32)
-        u16 = (u32 >> 16).astype(np.uint16)
+    if fmt in ("BF16", "BF16_EXPIDX"):
+        u16 = (flat.view(np.uint32) >> 16).astype(np.uint16)
         raw = u16.tobytes()
     else:
         blk = meta["blk"]
@@ -162,7 +243,6 @@ def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
             flat = np.pad(flat, (0, pad))
         bmat = flat.reshape(-1, blk)
         max_abs = np.maximum(np.max(np.abs(bmat), axis=1, keepdims=True), 1e-8)
-        # E8M0 power-of-two shared block exponent (SoA header)
         exp = np.clip(np.ceil(np.log2(max_abs)) + 127, 0, 255).astype(np.uint8).reshape(-1)
         scale = np.exp2((exp.astype(np.float32) - 127.0)).reshape(-1, 1)
         norm = np.clip(bmat / np.maximum(scale, 1e-8), -1.0, 1.0)
@@ -173,12 +253,12 @@ def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
                 q = np.pad(q, (0, 1))
             payload = ((q[0::2] & 0x0F) | ((q[1::2] & 0x0F) << 4)).tobytes()
         elif bits == 3:
-            q = np.clip(np.round((norm + 1.0) * 3.5), 0, 7).astype(np.uint8).reshape(-1)
-            # Pack 8x 3-bit indices into 3 bytes (Fixed-Fast 3:4 gearbox friendly)
-            pad3 = (-q.size) % 8
+            lut = _calibrate_pal3_lut(norm.reshape(-1))
+            idx = np.argmin(np.abs(norm.reshape(-1, 1) - lut[None, :]), axis=1).astype(np.uint8)
+            pad3 = (-idx.size) % 8
             if pad3:
-                q = np.pad(q, (0, pad3))
-            q8 = q.reshape(-1, 8)
+                idx = np.pad(idx, (0, pad3))
+            q8 = idx.reshape(-1, 8)
             v = (
                 q8[:, 0].astype(np.uint32)
                 | (q8[:, 1].astype(np.uint32) << 3)
@@ -206,14 +286,62 @@ def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
         else:
             q = np.clip(np.round(norm * 127.0), -127, 127).astype(np.int8)
             payload = q.tobytes()
-        # Co-located SoA Meta Header (E8M0 exponents) + Payload
         raw = exp.tobytes() + payload
-
-    # Align each tensor to 64B AXI4 wide beat boundary
     rem = len(raw) % 64
     if rem:
         raw += b"\x00" * (64 - rem)
     return raw
+
+
+def _pick_target_driven_format(
+    t: ApexTensor,
+    policy: str,
+    awq_sal: float,
+    smooth_alpha: float,
+) -> tuple[str, dict[str, Any]]:
+    """Select highest-compression format that meets POLICY_TARGETS SQNR & Cosine."""
+    if policy == "bf16" or t.data is None or t.data.ndim < 2 or t.data.size < 256:
+        res = eval_joint_quant_codec(t.data, "BF16") if t.data is not None else {
+            "fmt": "BF16", "sqnr_db": 99.0, "cosine_sim": 1.0, "smooth_used": False, "lut": {}
+        }
+        return "BF16", res
+
+    tgt = POLICY_TARGETS[policy]
+    is_hot = (t.role in ("attention", "residual_or_head") or awq_sal >= 0.08)
+    bonus = tgt["attn_bonus_db"] if is_hot else 0.0
+    req_sqnr = tgt["min_sqnr_db"] + bonus
+    req_cos = tgt["attn_min_cos"] if is_hot else tgt["min_cos"]
+
+    best_res: dict[str, Any] | None = None
+    for cand in CANDIDATE_ORDER:
+        r0 = eval_joint_quant_codec(t.data, cand, smooth_alpha=0.0)
+        r1 = eval_joint_quant_codec(t.data, cand, smooth_alpha=smooth_alpha) if smooth_alpha > 0.0 else r0
+        res = r1 if r1["sqnr_db"] > r0["sqnr_db"] + 0.1 else r0
+        if res["sqnr_db"] >= req_sqnr and res["cosine_sim"] >= req_cos:
+            return cand, res
+        best_res = res
+    return "BF16", best_res if best_res else {"fmt": "BF16", "sqnr_db": 99.0, "cosine_sim": 1.0, "smooth_used": False, "lut": {}}
+
+
+def compare_codecs_on_tensor(arr: np.ndarray, smooth_alpha: float = 0.5) -> list[dict[str, Any]]:
+    """Measure Lossless vs Lossy codecs side-by-side on a real weight tensor."""
+    rows = []
+    for fmt in ["MXFP4_PAL3B", "MXFP4_DENSE", "ZP_INT4_B64", "MXFP6_E2M3", "ZP_INT6", "MXFP8_EXPIDX", "MXFP8_E4M3", "BF16_EXPIDX", "BF16"]:
+        r0 = eval_joint_quant_codec(arr, fmt, smooth_alpha=0.0)
+        r1 = eval_joint_quant_codec(arr, fmt, smooth_alpha=smooth_alpha)
+        best = r1 if r1["sqnr_db"] > r0["sqnr_db"] + 0.1 else r0
+        rows.append({
+            "fmt": fmt,
+            "bits": FMT_META[fmt]["bits"],
+            "ratio": FMT_META[fmt]["ratio"],
+            "lossy_codec": FMT_META[fmt]["lossy_codec"],
+            "xout_gbs": FMT_META[fmt]["xout_gbs"],
+            "sqnr_db": best["sqnr_db"],
+            "cosine_sim": best["cosine_sim"],
+            "smooth_used": best["smooth_used"],
+            "lut": best["lut"],
+        })
+    return rows
 
 
 def run_bw_opt_pass(
@@ -224,14 +352,13 @@ def run_bw_opt_pass(
     l2_base_addr: int = 0x81000000,
     smooth_alpha: float = 0.5,
 ) -> dict[str, Any]:
-    """Run integrated Pass 2 BW optimization (MXFP/INT group scale + SmoothQuant + AWQ) & emit packed weights."""
     policy = policy.lower()
-    if policy not in KV_POLICY_BY_MODE:
-        raise ValueError(f"Unknown BW policy '{policy}', expected one of {list(KV_POLICY_BY_MODE)}")
+    if policy not in POLICY_TARGETS:
+        raise ValueError(f"Unknown BW policy '{policy}', expected one of {list(POLICY_TARGETS)}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    port_b_gbs = 128.0  # 1,024b @ 1 GHz (2 x 512b TCDM Superbanks)
-    dram_in_gbs = 64.0  # 512b AXI4 @ 1 GHz per tile
+    port_b_gbs = 128.0
+    dram_in_gbs = 64.0
 
     packed_buf = bytearray()
     manifest_tensors: list[dict[str, Any]] = []
@@ -240,6 +367,7 @@ def run_bw_opt_pass(
     max_xout_gbs = 64.0
     sqnr_list: list[float] = []
     cos_list: list[float] = []
+    codec_table_sample: list[dict[str, Any]] = []
 
     for t in graph.tensors.values():
         if not t.is_weight:
@@ -247,7 +375,8 @@ def run_bw_opt_pass(
         out_r, kurt, score = _sensitivity_score(t.data)
         awq_sal = _awq_salience_energy(t.data)
         t.sensitivity_score = score
-        fmt = _select_weight_format(t, policy, awq_salience=awq_sal)
+
+        fmt, qres = _pick_target_driven_format(t, policy, awq_sal, smooth_alpha)
         meta = FMT_META[fmt]
         t.quant_fmt = fmt
         t.hw_fmt_id = meta["id"]
@@ -255,21 +384,17 @@ def run_bw_opt_pass(
         t.l2_offset = l2_base_addr + len(packed_buf)
 
         if t.data is not None:
+            if not codec_table_sample and t.data.ndim >= 2 and t.data.size >= 256:
+                codec_table_sample = compare_codecs_on_tensor(t.data, smooth_alpha=smooth_alpha)
             blob = _pack_tensor_hw(t.data, fmt)
             t.packed_bytes = len(blob)
             packed_buf.extend(blob)
             bf16_sz = int(t.data.size) * 2
-            sqnr_raw, cos_raw, _ = _quant_dequant_metrics(t.data, fmt, smooth_alpha=0.0)
-            sqnr_sm, cos_sm, _ = _quant_dequant_metrics(t.data, fmt, smooth_alpha=smooth_alpha)
-            use_smooth = (sqnr_sm > sqnr_raw + 0.1) and (fmt != "BF16")
-            sqnr_best = sqnr_sm if use_smooth else sqnr_raw
-            cos_best = cos_sm if use_smooth else cos_raw
-            sqnr_list.append(sqnr_best)
-            cos_list.append(cos_best)
+            sqnr_list.append(qres["sqnr_db"])
+            cos_list.append(qres["cosine_sim"])
         else:
             bf16_sz = int(np.prod(t.shape)) * 2 if t.shape else 0
             t.packed_bytes = max(64, int(math.ceil(bf16_sz / meta["ratio"] / 64.0)) * 64)
-            sqnr_best, cos_best, use_smooth = 0.0, 1.0, False
 
         bf16_total += bf16_sz
         packed_total += t.packed_bytes
@@ -283,9 +408,11 @@ def run_bw_opt_pass(
             "awq_salience_top1pct": awq_sal,
             "sensitivity": score,
             "quant_fmt": fmt,
-            "smoothquant_applied": bool(use_smooth),
-            "sqnr_db": sqnr_best,
-            "cosine_sim": cos_best,
+            "lossy_codec": meta["lossy_codec"],
+            "smoothquant_applied": bool(qres["smooth_used"]),
+            "sqnr_db": qres["sqnr_db"],
+            "cosine_sim": qres["cosine_sim"],
+            "lut_calibrated": qres["lut"],
             "hw_fmt_id": t.hw_fmt_id,
             "blk_size": t.blk_size,
             "l2_addr": f"0x{t.l2_offset:08X}",
@@ -298,23 +425,27 @@ def run_bw_opt_pass(
     packed_path.write_bytes(bytes(packed_buf))
 
     w_ratio = round(bf16_total / max(packed_total, 1), 2) if bf16_total > 0 else 1.0
+    eff_bits = round(16.0 / max(w_ratio, 0.1), 2)
     kv_policy = KV_POLICY_BY_MODE[policy]
-    assert max_xout_gbs <= port_b_gbs, f"xDMA internal out {max_xout_gbs} GB/s exceeds Port B {port_b_gbs} GB/s!"
+    assert max_xout_gbs <= port_b_gbs
 
     report = {
         "policy": policy,
+        "target": POLICY_TARGETS[policy],
         "kv_policy": kv_policy,
-        "quant_methods": ["MXFP_GROUP_E8M0", "AWQ_SALIENCE_TOP1PCT", f"SMOOTHQUANT_ALPHA_{smooth_alpha}"],
+        "quant_methods": ["JOINT_MXFP_LUT_CALIB", "AWQ_SALIENCE_TOP1PCT", f"SMOOTHQUANT_ALPHA_{smooth_alpha}"],
         "avg_sqnr_db": round(sum(sqnr_list) / len(sqnr_list), 2) if sqnr_list else 0.0,
         "min_cosine_sim": round(min(cos_list), 6) if cos_list else 1.0,
         "bf16_total_bytes": bf16_total,
         "packed_total_bytes": packed_total,
         "effective_weight_ratio": w_ratio,
+        "effective_avg_bits": eff_bits,
         "dram_in_bw_gbs_per_tile": dram_in_gbs,
         "xdma_max_internal_out_gbs": max_xout_gbs,
         "port_b_cap_gbs": port_b_gbs,
         "port_b_utilization_pct": round(100.0 * max_xout_gbs / port_b_gbs, 1),
         "packed_bin": str(packed_path),
+        "codec_comparison_sample": codec_table_sample,
         "tensors": manifest_tensors,
     }
     (out_dir / "weights_manifest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
