@@ -231,3 +231,63 @@ python3 compiler/bench_1b2b_onnx_bf16_verify.py --model llama_3_2_1b --seq 512
 | `W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2` | `3.24×` | `5.67×` | `17.2 dB` | `0.990553` | `0.11901` | `104.4 / 376.0` | `334.2 / 1203.2` | `3.29×` |
 | `W=MXFP4 Dense + KV Tier1` | `3.76×` | `3.76×` | `14.3 dB` | `0.981247` | `0.16638` | `119.7 / 430.8` | `382.9 / 1378.5` | `3.76×` |
 
+---
+
+## 7. 초기 환경 셋업 → SSOT 생성 → GVSoC → 실제 SW + RTL 시뮬레이션 통합 가이드
+
+### 7.1 초기 환경 셋업 (Bender / FlooGen / DRAMsim3 / GVSoC / RV32 GCC / Python)
+```bash
+# 전체 툴체인 + Python 패키지 + FlooGen + DRAMsim3 + Bender checkout(FlooNoC/CVA6) + GVSoC 빌드
+bash scripts/setup_dev_env.sh --all
+source env_apex.sh
+
+# 설치 상태 점검만 수행할 때
+bash scripts/setup_dev_env.sh --check
+```
+
+### 7.2 SSOT 생성 및 일괄 검증
+```bash
+# 1-Pod (4-Tile) + LPDDR5X_LP6 4ch (256 GB/s)
+make gen-system CFG=configs/system_1pod_lp6_256g.yaml
+make gen-floogen CFG=configs/system_1pod_lp6_256g.yaml
+make gen-dramsim3 CFG=configs/system_1pod_lp6_256g.yaml DRAM_CH=4
+
+# 4-Pod (16-Tile) + HBM3E 4ch (1024 GB/s)
+make gen-system CFG=configs/system_4pod_hbm_1024g.yaml
+make verify-ssot
+```
+
+### 7.3 실제 SW 컴파일 & System GVSoC 시뮬레이션
+```bash
+# ONNX 컴파일 (Weight Mixed-Type + KV 샘플 캘리브레이션 + RV32IMC FW 빌드)
+./scripts/apex-cc compile build/samples/llama_gqa_block.onnx \
+  --target build/apex_compiler_target.json \
+  --policy balanced \
+  --out build/compiled_lp6_4ch/balanced \
+  --build-fw
+# 실제 K/V 활성화 샘플(.npz: keys='K','V')이 있으면 아래 옵션 추가:
+#   --kv-calib my_kv_samples.npz
+
+# System GVSoC 시뮬레이션 (Perfetto trace -> build/gvsoc_mh_layer_trace.json)
+python3 gvsoc/run_gvsoc_mh_layer.py configs/system_1pod_lp6_256g.yaml
+python3 gvsoc/run_gvsoc_mh_layer.py configs/system_4pod_hbm_1024g.yaml
+```
+
+### 7.4 실제 SW + 실제 RTL 시뮬레이션 (단계별 통합 실행)
+```bash
+# A) 실제 RV32IMC 펌웨어 + Dual-CV32E40X 단일 타일 RTL Co-Sim
+./scripts/apex-cc compile build/samples/llama_gqa_block.onnx \
+  --target build/apex_compiler_target.json --policy balanced \
+  --out build/compiled_lp6_4ch/balanced --build-fw --sim-rtl
+
+# B) 폐루프 4-Pod × 4-Layer 서브시스템 RTL (Host Kick -> Pod Seq -> 2-Plane Router -> Reduction ALU -> IRQ)
+./build/obj_soc_coll_subsys/Vapex_soc_coll_subsystem
+
+# C) 실제 FlooGen Unicast NoC (floo_apex_u_noc) + upstream libdramsim3.so (SSOT LP6 4ch proxy)
+./build/obj_floo_u_dramsim3/Vfloo_apex_u_noc_tb_top build/dramsim3_ssot.ini
+
+# D) 로컬 워크스테이션 풀 SoC 통합 (CVA6 + 1/4-Pod + FlooNoC + DRAMsim3)
+./scripts/run_local_bender_soc.sh configs/system_1pod_lp6_256g.yaml
+```
+
+
