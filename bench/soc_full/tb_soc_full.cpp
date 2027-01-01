@@ -1,0 +1,204 @@
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <string>
+#include <vector>
+#include "dramsim3.h"
+#include "Vapex_soc_full_top.h"
+#include "verilated.h"
+
+struct RspBeat {
+    uint64_t addr;
+    uint32_t tag;
+    uint8_t  id;
+};
+
+static std::deque<RspBeat> g_dram_rsp_q[4];
+static std::deque<uint8_t> g_id_fifo[4];
+static uint32_t g_dram_reads_done[4] = {0, 0, 0, 0};
+
+static void tick(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem) {
+    top->clk_i = 0; top->eval();
+    top->clk_i = 1; top->eval();
+    if (mem) mem->ClockTick();
+}
+
+static void axil_write(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uint32_t addr, uint32_t data) {
+    top->s_axil_awvalid_i = 1;
+    top->s_axil_awaddr_i  = addr;
+    top->s_axil_wvalid_i  = 1;
+    top->s_axil_wdata_i   = data;
+    top->s_axil_wstrb_i   = 0xF;
+    top->s_axil_bready_i  = 1;
+    int guard = 0;
+    do {
+        top->eval();
+        bool aw_ok = top->s_axil_awready_o;
+        bool w_ok  = top->s_axil_wready_o;
+        tick(top, mem);
+        if (aw_ok && w_ok) break;
+    } while (++guard < 32);
+    top->s_axil_awvalid_i = 0;
+    top->s_axil_wvalid_i  = 0;
+    while (!top->s_axil_bvalid_o && ++guard < 64) tick(top, mem);
+    tick(top, mem);
+    top->s_axil_bready_i = 0;
+}
+
+static uint32_t axil_read(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uint32_t addr) {
+    top->s_axil_arvalid_i = 1;
+    top->s_axil_araddr_i  = addr;
+    top->s_axil_rready_i  = 1;
+    int guard = 0;
+    while (!top->s_axil_rvalid_o && ++guard < 64) tick(top, mem);
+    uint32_t val = top->s_axil_rdata_o;
+    top->s_axil_arvalid_i = 0;
+    tick(top, mem);
+    top->s_axil_rready_i = 0;
+    return val;
+}
+
+static uint64_t get_dram_addr(Vapex_soc_full_top* top, int c) {
+    // 4 x 48-bit packed into 6 x 32-bit words (192 bits total)
+    int bit_off = c * 48;
+    int word = bit_off / 32;
+    int shift = bit_off % 32;
+    uint64_t lo = top->dram_ar_addr_o[word] >> shift;
+    uint64_t hi = (word + 1 < 6) ? (static_cast<uint64_t>(top->dram_ar_addr_o[word + 1]) << (32 - shift)) : 0ULL;
+    uint64_t hi2 = (shift > 16 && word + 2 < 6) ? (static_cast<uint64_t>(top->dram_ar_addr_o[word + 2]) << (64 - shift)) : 0ULL;
+    return (lo | hi | hi2) & 0x0000FFFFFFFFFFFFULL;
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    const std::string cfg_path = (argc > 1) ? argv[1] : "build/dramsim3_ssot.ini";
+    const uint32_t n_layers = (argc > 2) ? static_cast<uint32_t>(std::stoul(argv[2])) : 4;
+    const uint32_t tx_beats = (argc > 3) ? static_cast<uint32_t>(std::stoul(argv[3])) : 16;
+
+    // Route DRAMsim3 completion callback to matching channel queue via address aperture [31:28]
+    auto read_cb = [](uint64_t addr) {
+        uint32_t ch = static_cast<uint32_t>((addr >> 28) & 0x3ULL);
+        uint8_t id = g_id_fifo[ch].empty() ? 0 : g_id_fifo[ch].front();
+        if (!g_id_fifo[ch].empty()) g_id_fifo[ch].pop_front();
+        uint32_t tag = static_cast<uint32_t>((addr >> 6) ^ 0xA5A50000ULL);
+        g_dram_rsp_q[ch].push_back({addr, tag, id});
+        g_dram_reads_done[ch]++;
+    };
+    auto write_cb = [](uint64_t) {};
+
+    dramsim3::MemorySystem* mem = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dramsim3_out", read_cb, write_cb);
+    assert(mem != nullptr);
+
+    auto* top = new Vapex_soc_full_top;
+    top->rst_ni = 0;
+    top->s_axil_awvalid_i = 0;
+    top->s_axil_wvalid_i  = 0;
+    top->s_axil_bready_i  = 0;
+    top->s_axil_arvalid_i = 0;
+    top->s_axil_rready_i  = 0;
+    top->dram_ar_ready_i  = 0xF;
+    top->dram_r_valid_i   = 0;
+    top->dram_r_last_i    = 0;
+    top->dram_r_id_i      = 0;
+    for (int i = 0; i < 8; i++) tick(top, nullptr);
+    top->rst_ni = 1;
+    for (int i = 0; i < 4; i++) tick(top, nullptr);
+
+    // 1) Program HW Pod Sequencer via real CVA6 AXI4-Lite MMIO writes
+    axil_write(top, mem, 0x04, 0x1);       // POD_MASK = Pod 0
+    axil_write(top, mem, 0x08, n_layers);  // LAYER_CNT
+    axil_write(top, mem, 0x0C, tx_beats);  // TX_BEATS per tile per layer (64B each)
+    axil_write(top, mem, 0x00, 0x3);       // CTRL: kick=1 | coll_en=1
+
+    uint64_t cyc = 0;
+    uint64_t active_cyc = 0;
+    uint64_t bubble_cyc = 0;
+    const uint64_t MAX_CYC = 20000;
+
+    while (cyc < MAX_CYC) {
+        uint8_t ar_ready_mask = 0;
+        uint8_t r_valid_mask  = 0;
+        uint8_t r_last_mask   = 0;
+        uint8_t r_id_mask     = 0;
+
+        for (int c = 0; c < 4; c++) {
+            uint64_t addr = get_dram_addr(top, c);
+            if (mem->WillAcceptTransaction(addr, false)) ar_ready_mask |= (1u << c);
+            if (!g_dram_rsp_q[c].empty()) {
+                const RspBeat& b = g_dram_rsp_q[c].front();
+                r_valid_mask |= (1u << c);
+                r_last_mask  |= (1u << c);
+                if (b.id & 1) r_id_mask |= (1u << c);
+                for (int w = 0; w < 16; w++) top->dram_r_data_i[c * 16 + w] = b.tag + w;
+            }
+        }
+        top->dram_ar_ready_i = ar_ready_mask;
+        top->dram_r_valid_i  = r_valid_mask;
+        top->dram_r_last_i   = r_last_mask;
+        top->dram_r_id_i     = r_id_mask;
+
+        top->eval();
+
+        bool any_dram_r = false;
+        for (int c = 0; c < 4; c++) {
+            bool ar_fire = ((top->dram_ar_valid_o >> c) & 1) && ((ar_ready_mask >> c) & 1);
+            bool r_fire  = ((r_valid_mask >> c) & 1) && ((top->dram_r_ready_o >> c) & 1);
+            if (ar_fire) {
+                uint64_t addr = get_dram_addr(top, c);
+                bool ok = mem->AddTransaction(addr, false);
+                assert(ok);
+                g_id_fifo[c].push_back((top->dram_ar_id_o >> c) & 1);
+            }
+            if (r_fire) {
+                g_dram_rsp_q[c].pop_front();
+                any_dram_r = true;
+            }
+        }
+
+        if (top->tile_active_o != 0) {
+            if (any_dram_r) active_cyc++;
+            else            bubble_cyc++;
+        }
+
+        bool irq = top->host_irq_done_o;
+        tick(top, mem);
+        cyc++;
+        if (irq) break;
+    }
+
+    // 2) Read back telemetry via real CVA6 AXI4-Lite MMIO reads
+    uint32_t status     = axil_read(top, mem, 0x10);
+    uint32_t done_lyrs  = axil_read(top, mem, 0x14);
+    uint32_t seq_cyc    = axil_read(top, mem, 0x18);
+    uint32_t coll_cnt   = axil_read(top, mem, 0x1C);
+    uint32_t rx_beats   = axil_read(top, mem, 0x20);
+    uint32_t expect_tx  = n_layers * 4u * tx_beats;
+    double   eff_gbs    = (static_cast<double>(rx_beats) * 64.0) / static_cast<double>(seq_cyc ? seq_cyc : cyc);
+    double   bubble_pct = (active_cyc + bubble_cyc) ? (100.0 * bubble_cyc / (active_cyc + bubble_cyc)) : 0.0;
+
+    std::printf("==================================================================================\n");
+    std::printf("[SOC-FULL PASS] CVA6 AXI4-Lite + PodSeq + 3-Stage RedALU + Real FlooNoC(4T/4CH) + DRAMsim3\n");
+    std::printf("  DRAM Config   : %s | Layers=%u | TxBeats/Tile/Layer=%u\n", cfg_path.c_str(), n_layers, tx_beats);
+    std::printf("  AXI4-Lite CSR : STATUS=0x%02X (irq_done=%u) | LayersDone=%u | CollCnt=%u\n",
+                status, (status >> 1) & 1, done_lyrs, coll_cnt);
+    std::printf("  NoC / DRAM    : TotalRxBeats=%u / %u (%.2f KB) | SeqCycles=%u | EffBW=%.2f GB/s (@1GHz)\n",
+                rx_beats, expect_tx, (rx_beats * 64.0) / 1024.0, seq_cyc, eff_gbs);
+    std::printf("  Per-CH Reads  : CH0=%u CH1=%u CH2=%u CH3=%u | Qrem=%zu,%zu,%zu,%zu | RedALU Sum0=0x%08X\n",
+                g_dram_reads_done[0], g_dram_reads_done[1], g_dram_reads_done[2], g_dram_reads_done[3],
+                g_dram_rsp_q[0].size(), g_dram_rsp_q[1].size(), g_dram_rsp_q[2].size(), g_dram_rsp_q[3].size(),
+                top->coll_verified_sum0_o);
+    std::printf("  Stream Bubble : ActiveCycles=%llu | WaitBubbleCycles=%llu (%.1f%% DRAM-wait bubble) | LoopCyc=%llu\n",
+                static_cast<unsigned long long>(active_cyc), static_cast<unsigned long long>(bubble_cyc), bubble_pct,
+                static_cast<unsigned long long>(cyc));
+    std::printf("==================================================================================\n");
+    std::fflush(stdout);
+
+    assert(done_lyrs == n_layers);
+    assert(coll_cnt == n_layers);
+    assert(rx_beats == expect_tx);
+
+    delete top;
+    delete mem;
+    return 0;
+}
