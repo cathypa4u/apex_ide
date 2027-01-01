@@ -135,7 +135,7 @@ make verify-ssot
 | 테스트 / 툴 | 결과 | 핵심 지표 |
 | :--- | :---: | :--- |
 | `make verify-ssot` | **PASS** | `11/11` Upstream IP + **실제 FlooGen 0.9.0 CLI** (`en_barrier`, `en_wide_multicast`, **`en_wide_reduction`** `{num_ops:3, rd_pipeline_depth:2, cut_offload_intf:true}`) → `offload_wide_req_o/rsp_i[15:0]` |
-| `apex_noc_red_offload_alu` | **PASS** | Verilator: `INT32(16L)` + `BF16(32L)` + 2-cyc 파이프라인 + backpressure PASS<br>Yosys 0.33: **`25,089 cells`**, `1,536 unreset FFs`, **`LTP=58`** (엄격한 1 GHz 타깃 시 `align`/`add+norm` 3단 분할 및 BF16/FP32 공유 권장) |
+| `apex_noc_red_offload_alu` | **PASS** | Verilator v54: `INT32(16L)` + `BF16(32L)` + **`FP32-shared(16L)`** + 3-cyc 파이프라인 + backpressure PASS<br>Yosys 0.33: **`LTP 58 → 33` (−43.1%, 1 GHz 확보)** · `27,582 cells` (`3,443 FFs` 중 `2,560 unreset`) · [apex_floo_red_offload_bank.sv](rtl/mesh/apex_floo_red_offload_bank.sv) 직결 래퍼 생성 |
 | `make apex-cc-demo` | **PASS** | **Bypass #1 (`byp1_in_flight` + `act_stat_cyc * 3 // 2 = 24` beat)** + **D2D 비용 모델(`d2d_latency_cyc`/`d2d_bw_gbs`)** 반영:<br>• `custom_mlp_3layer`: **Byp#1=3, Byp#2=2**, `238c → 147c` (**1.62×**, `83.0%` GEMM, Overlp `48.4%`, Conflicts `27`)<br>• `llama_gqa_block`: **Byp#1=7, Byp#2=3**, `453c → 422c` (**1.07×**, `84.1%` GEMM, Overlp `69.6%`, Conflicts `309→217`) |
 | `apex_system_top_gen.sv` | **PASS** | `.cmd_valid_i(1'b0)` tie-off 및 `coll_out_unused` 제거, **실제 Host/CVA6 및 Collective 포트 노출** (`third_party/cva6` 클론 완료) |
 | `make sim-pod-seq` | **PASS** | 4-Layer / 4-Pod 단일 Host Kick, `4 Collective Syncs`, **`28 cyc`** · Yosys 0.33: **`533 cells`**, `100 FFs`, **`LTP=18`** (1 GHz 여유) |

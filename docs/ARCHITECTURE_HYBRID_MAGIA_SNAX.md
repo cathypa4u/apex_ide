@@ -135,7 +135,7 @@ flowchart LR
      - `HBM2_8Gb_x128 (1 ch)`: Weight Seq **`61.23 GB/s (95.7%)`**, KV Stride **`62.62 GB/s (97.8%)`**.
      - `LPDDR4_8Gb_x16_2400`: Weight Seq `9.14 GB/s (47.4%)`, KV Stride `9.43 GB/s (48.9%)`.
 2. **Hybrid Reduction Offload 아키텍처 (NoC 전용 Adder vs Tile VPU/RVV):**
-   - **단순 `INT32 / BF16 / FP32 Add` (`AllReduce`):** [apex_noc_red_offload_alu.sv](../rtl/mesh/apex_noc_red_offload_alu.sv) (2단 파이프라인, 1,536 unreset FFs, TCDM 왕복 0, VPU/RVV 데드락 위험 0) — Verilator [tb_noc_red_offload_alu.cpp](../bench/mesh/tb_noc_red_offload_alu.cpp) **PASS**.
+   - **단순 `INT32 / BF16 / FP32 Add` (`AllReduce`):** [apex_noc_red_offload_alu.sv](../rtl/mesh/apex_noc_red_offload_alu.sv) (**v54 3단 파이프라인 + BF16/FP32 공유 레인**, TCDM 왕복 0, VPU/RVV 데드락 위험 0) — Verilator [tb_noc_red_offload_alu.cpp](../bench/mesh/tb_noc_red_offload_alu.cpp) **PASS**, [apex_floo_red_offload_bank.sv](../rtl/mesh/apex_floo_red_offload_bank.sv)로 FlooGen `offload_wide_req_o/rsp_i[15:0]` 규격에 직결.
    - **복합 / 후처리 / 예외 Reduction:** Tile **VPU** (`+ Residual`, `RMSNorm`, `Online Softmax` 퓨전) 및 **RVV-CC** (Custom Op, FP32/INT64 누적, Top-K, MoE 라우팅).
 3. **HeMAiA / SNAX / MAGIA 개선 및 Bypass #1 완료:**
    - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`) — [tile_partition_pass.py](../compiler/passes/tile_partition_pass.py)에 `est_allreduce_cyc_per_op` / `est_total_interpod_cyc` 비용 모델 반영.
@@ -149,4 +149,4 @@ flowchart LR
    - [apex_system_top_gen.sv](../rtl/generated/apex_system_top_gen.sv)에서 `.cmd_valid_i(1'b0)` tie-off와 `coll_out_unused` 제거 및 실제 Host/Collective 포트 노출 (`third_party/cva6` 클론 완료).
 5. **Yosys 0.33 면적 / 로직 뎁스(LTP) 실측:**
    - `apex_system_pod_sequencer`: **`533 cells`**, `100 FFs`, **`LTP = 18`** (1 GHz 여유 충족).
-   - `apex_noc_red_offload_alu`: **`25,089 cells`**, `1,536 unreset FFs` + `12 reset ctrl FFs`, **`LTP = 58`** (엄격한 1 GHz 타깃 시 Stage 2를 `align` / `add+norm` 3단 파이프라인으로 분할하고 BF16/FP32 가산기를 공유해 면적·뎁스 추가 절감 권장).
+   - `apex_noc_red_offload_alu` (v53 2-stage → **v54 3-stage shared**): **`LTP 58 → 33` (−43.1%)**, `25,089 → 27,582 cells` (파이프라인 FF 증가분 `1,548 → 3,443 FFs` 중 `2,560 unreset`, 조합 로직 축소).
