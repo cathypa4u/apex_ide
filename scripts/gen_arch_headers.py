@@ -312,14 +312,62 @@ def main():
     dec_fixed_fast   = 1 if dec_arch_str == "FIXED_FAST" else 0
     unified_mxfp_dpe = 1 if gemm.get("unified_mxfp_dpe", True) else 0
 
+    pod_cfg      = cfg.get("pod", {})
+    sys_cfg      = cfg.get("system", {})
+    noc_cfg      = cfg.get("noc", {})
+    up_cfg       = cfg.get("upstream_ips", {})
+
+    pod_rows     = int(pod_cfg.get("rows", mesh["rows"]))
+    pod_cols     = int(pod_cfg.get("cols", mesh["cols"]))
+    pod_tiles    = pod_rows * pod_cols
+    pod_dram_ch  = int(pod_cfg.get("dram_channels", 1))
+    pod_bw_gbs   = int(pod_cfg.get("pod_bw_gbs", 256))
+    pod_sync_str = str(pod_cfg.get("sync_tree", "fractal_sync_2x2"))
+
+    sys_pod_rows = int(sys_cfg.get("pod_rows", 1))
+    sys_pod_cols = int(sys_cfg.get("pod_cols", 1))
+    sys_pods     = sys_pod_rows * sys_pod_cols
+    sys_tiles    = sys_pods * pod_tiles
+    sys_dram_typ = str(sys_cfg.get("dram_type", "LPDDR5X_LP6"))
+    sys_dram_bw  = int(sys_cfg.get("dram_bw_gbs", pod_bw_gbs * sys_pods))
+
+    noc_topo_str = str(noc_cfg.get("topology", "2D_MESH_HIER")).upper()
+    noc_arch_str = str(noc_cfg.get("arch", "ASYMMETRIC_DUAL_PLANE")).upper()
+    noc_wide_w   = int(noc_cfg.get("wide_bits", mesh["floonoc_wide_bits"]))
+    noc_narrow_w = int(noc_cfg.get("narrow_bits", mesh.get("floonoc_narrow_bits", 32)))
+    noc_dual_pl  = 1 if noc_arch_str == "ASYMMETRIC_DUAL_PLANE" else 0
+    noc_wgt_mc   = 1 if noc_cfg.get("wgt_plane_multicast", False) else 0
+    noc_act_mc   = 1 if noc_cfg.get("act_plane_multicast", True) else 0
+    noc_pod_lw   = int(noc_cfg.get("pod_link_bits", noc_wide_w))
+    noc_edge_pls = int(noc_cfg.get("planes_per_pod_edge", 2 if noc_dual_pl else 1))
+    noc_vcs      = int(noc_cfg.get("virtual_channels", 2))
+
     sv_pkg = f"""// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
 
-  // System & Mesh
+  // System, Pod & Asymmetric Multi-Plane NoC
   localparam int unsigned APEX_TARGET_FREQ_MHZ       = {proj['target_freq_mhz']};
   localparam int unsigned APEX_MESH_ROWS             = {mesh['rows']};
   localparam int unsigned APEX_MESH_COLS             = {mesh['cols']};
-  localparam int unsigned APEX_FLOONOC_WIDE_BITS     = {mesh['floonoc_wide_bits']};
+  localparam int unsigned APEX_FLOONOC_WIDE_BITS     = {noc_wide_w};
+  localparam int unsigned APEX_POD_ROWS              = {pod_rows};
+  localparam int unsigned APEX_POD_COLS              = {pod_cols};
+  localparam int unsigned APEX_POD_TILES             = {pod_tiles};
+  localparam int unsigned APEX_POD_DRAM_CHANNELS     = {pod_dram_ch};
+  localparam int unsigned APEX_POD_BW_GBS            = {pod_bw_gbs};
+  localparam int unsigned APEX_SYS_POD_ROWS          = {sys_pod_rows};
+  localparam int unsigned APEX_SYS_POD_COLS          = {sys_pod_cols};
+  localparam int unsigned APEX_SYS_PODS              = {sys_pods};
+  localparam int unsigned APEX_SYS_TOTAL_TILES       = {sys_tiles};
+  localparam int unsigned APEX_SYS_DRAM_BW_GBS       = {sys_dram_bw};
+  localparam int unsigned APEX_NOC_WIDE_BITS         = {noc_wide_w};
+  localparam int unsigned APEX_NOC_NARROW_BITS       = {noc_narrow_w};
+  localparam bit          APEX_NOC_DUAL_PLANE_EN     = 1'b{noc_dual_pl};
+  localparam bit          APEX_NOC_WGT_MCAST_EN      = 1'b{noc_wgt_mc};
+  localparam bit          APEX_NOC_ACT_MCAST_EN      = 1'b{noc_act_mc};
+  localparam int unsigned APEX_NOC_POD_LINK_BITS     = {noc_pod_lw};
+  localparam int unsigned APEX_NOC_PLANES_PER_EDGE   = {noc_edge_pls};
+  localparam int unsigned APEX_NOC_VCS               = {noc_vcs};
   localparam bit          APEX_PULP_CLUSTER_EN       = 1'b{1 if tile['pulp_cluster_enable'] else 0};
   localparam bit          APEX_RVV_CC_EN      = 1'b{rvv_cc_en};
 
@@ -571,15 +619,47 @@ endpackage
 #define APEX_VPU_LUT_SFU_EN        ({vpu_lut_sfu_en}U)
 #define APEX_VPU_FUSED_EPILOGUE_EN ({vpu_epilogue_en}U)
 
+// v51 Pod, System & Asymmetric Multi-Plane NoC Macros
+#define APEX_POD_ROWS              ({pod_rows}U)
+#define APEX_POD_COLS              ({pod_cols}U)
+#define APEX_POD_TILES             ({pod_tiles}U)
+#define APEX_POD_DRAM_CHANNELS     ({pod_dram_ch}U)
+#define APEX_POD_BW_GBS            ({pod_bw_gbs}U)
+#define APEX_SYS_POD_ROWS          ({sys_pod_rows}U)
+#define APEX_SYS_POD_COLS          ({sys_pod_cols}U)
+#define APEX_SYS_PODS              ({sys_pods}U)
+#define APEX_SYS_TOTAL_TILES       ({sys_tiles}U)
+#define APEX_SYS_DRAM_BW_GBS       ({sys_dram_bw}U)
+#define APEX_NOC_WIDE_BITS         ({noc_wide_w}U)
+#define APEX_NOC_NARROW_BITS       ({noc_narrow_w}U)
+#define APEX_NOC_DUAL_PLANE_EN     ({noc_dual_pl}U)
+#define APEX_NOC_WGT_MCAST_EN      ({noc_wgt_mc}U)
+#define APEX_NOC_ACT_MCAST_EN      ({noc_act_mc}U)
+#define APEX_NOC_POD_LINK_BITS     ({noc_pod_lw}U)
+#define APEX_NOC_PLANES_PER_EDGE   ({noc_edge_pls}U)
+#define APEX_NOC_VCS               ({noc_vcs}U)
+
 #endif // APEX_HYBRID_CFG_H
 """
     with open("sw/hal/apex_hybrid_cfg.h", "w", encoding="utf-8") as f: f.write(c_hdr)
 
     os.makedirs("build", exist_ok=True)
     compiler_target = {
-        "schema": "apex_compiler_target_v39",
+        "schema": "apex_compiler_target_v51",
         "project": proj["name"],
         "target_freq_mhz": proj["target_freq_mhz"],
+        "pod": {"rows": pod_rows, "cols": pod_cols, "tiles": pod_tiles, "sync_tree": pod_sync_str, "dram_channels": pod_dram_ch, "pod_bw_gbs": pod_bw_gbs},
+        "system": {"pod_rows": sys_pod_rows, "pod_cols": sys_pod_cols, "num_pods": sys_pods, "total_tiles": sys_tiles, "dram_type": sys_dram_typ, "dram_bw_gbs": sys_dram_bw},
+        "noc": {
+            "topology": noc_topo_str, "arch": noc_arch_str, "wide_bits": noc_wide_w, "narrow_bits": noc_narrow_w,
+            "dual_plane": bool(noc_dual_pl), "wgt_plane_multicast": bool(noc_wgt_mc), "act_plane_multicast": bool(noc_act_mc),
+            "pod_link_bits": noc_pod_lw, "planes_per_pod_edge": noc_edge_pls, "virtual_channels": noc_vcs,
+        },
+        "upstream_ips": {k: bool(v) for k, v in up_cfg.items()} if up_cfg else {
+            "cv32e40x": True, "spatz_vpu": True, "cvfpu": True, "common_cells": True,
+            "obi": True, "axi": True, "floo_noc": True, "event_unit_flex": True,
+            "fractal_sync": True, "snax_cluster": True,
+        },
         "tcdm": {"total_kb": tcdm["total_kb"], "superbanks": num_sb, "sb_width_bits": sb_width},
         "cmd_ctrl": {
             "isa_version": cmd_ctrl.get("isa_version", "APEX-CMD-v39"),
@@ -604,12 +684,13 @@ endpackage
     }
     with open("build/apex_compiler_target.json", "w", encoding="utf-8") as jf:
         json.dump(compiler_target, jf, indent=2)
-    print(f"[SSOT v39] {cfg_path} ({proj['name']})")
+    print(f"[SSOT v51] {cfg_path} ({proj['name']})")
     if dpe_en:
         print(f"           GEMM (DPE): {dpe['blocks']}x({dpe['in_row']}x{dpe['dp_len']}x{dpe['out_col']}) W{dpe['wgt_bits']}A{dpe['act_bits']} = {dpe_tops:.2f} TOPS | Ports A={gemm['hci_a_bits']}b B={gemm['hci_b_bits']}b C={gemm['hci_c_bits']}b | ActStat={dpe['act_stat_cyc']}cyc | PsumSRAM={dpe['psum_sram_total_kb']}KB")
     else:
         print(f"           GEMM (Legacy): {tops:.2f} TOPS (W4A8 RTL={w4a8_tops:.2f} TOPS) | Ports A={gemm['hci_a_bits']}b B={gemm['hci_b_bits']}b C={gemm['hci_c_bits']}b | RTL={rtl_r}x{rtl_c}xK{rtl_k} (ACC={rtl_acc}, RFFold={rf_fold}x, DrainR={rtl_drows})")
-    print(f"           TCDM: {tcdm['total_kb']}KB ({num_sb}x{sb_width}b SB, Peak {peak_req_bw}/{agg_bw_bits}b) | RVV-CC={spatz['dlen_bits']}b (en={rvv_cc_en}, FP64=OFF) | xDMA={l2_w}b ({dec_clusters}x{dec_ways}w, {ext_bw_gbs:.1f} GB/s)")
+    print(f"           TCDM: {tcdm['total_kb']}KB ({num_sb}x{sb_width}b SB, Peak {peak_req_bw}/{agg_bw_bits}b) | RVV-CC={spatz['dlen_bits']}b (en={rvv_cc_en}, FP64=OFF) | xDMA={l2_w}b ({dec_arch_str}, {ext_bw_gbs:.1f} GB/s)")
+    print(f"           System: {sys_pod_rows}x{sys_pod_cols} Pods ({sys_tiles} Tiles, {sys_dram_typ} {sys_dram_bw} GB/s) | NoC: {noc_topo_str}/{noc_arch_str} (WgtMC={noc_wgt_mc}, ActMC={noc_act_mc})")
 
 if __name__ == "__main__":
     main()

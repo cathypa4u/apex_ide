@@ -93,4 +93,24 @@
 #define APEX_VPU_LUT_SFU_EN        (1U)
 #define APEX_VPU_FUSED_EPILOGUE_EN (1U)
 
+// v51 Pod, System & Asymmetric Multi-Plane NoC Macros
+#define APEX_POD_ROWS              (2U)
+#define APEX_POD_COLS              (2U)
+#define APEX_POD_TILES             (4U)
+#define APEX_POD_DRAM_CHANNELS     (1U)
+#define APEX_POD_BW_GBS            (256U)
+#define APEX_SYS_POD_ROWS          (1U)
+#define APEX_SYS_POD_COLS          (1U)
+#define APEX_SYS_PODS              (1U)
+#define APEX_SYS_TOTAL_TILES       (4U)
+#define APEX_SYS_DRAM_BW_GBS       (256U)
+#define APEX_NOC_WIDE_BITS         (512U)
+#define APEX_NOC_NARROW_BITS       (32U)
+#define APEX_NOC_DUAL_PLANE_EN     (1U)
+#define APEX_NOC_WGT_MCAST_EN      (0U)
+#define APEX_NOC_ACT_MCAST_EN      (1U)
+#define APEX_NOC_POD_LINK_BITS     (512U)
+#define APEX_NOC_PLANES_PER_EDGE   (2U)
+#define APEX_NOC_VCS               (2U)
+
 #endif // APEX_HYBRID_CFG_H

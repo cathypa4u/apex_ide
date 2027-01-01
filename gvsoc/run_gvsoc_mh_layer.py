@@ -122,9 +122,11 @@ def main():
         tf, uf = eval_llm(s, d, h, ffn, True)
         print(f"        {lbl:<30}: {tb:>9d} -> {tf:>9d} cyc ({(tb/tf-1)*100:+5.1f}%, GEMM util {ub:4.1f}%->{uf:4.1f}%)")
 
-    # 1B-2B Full-Layer GVSoC Performance Summary (true Block-DPE peak throughput)
+    # 1B-2B Full-Layer GVSoC Performance Summary (v51 16x(4,32,8), physical DRAM in=64B/c, Fixed-Fast out=85.3B/c)
     import math
-    print(f"[GVSOC] 1B-2B Full-Layer Performance (1-Tile {macs_c*2*freq_mhz/1e6:.2f} TOPS @ {freq_mhz} MHz, xDMA={ext_bw_bytes_c}B/c):")
+    dec_arch = cfg.get("xdma", {}).get("decompressor_arch", "FIXED_FAST")
+    ff_out_bw = (ext_bw_bytes_c * 4.0 / 3.0) if dec_arch == "FIXED_FAST" else float(ext_bw_bytes_c)
+    print(f"[GVSOC] 1B-2B Full-Layer Performance (1-Tile {macs_c*2*freq_mhz/1e6:.2f} TOPS @ {freq_mhz} MHz, DRAM in={ext_bw_bytes_c}B/c, {dec_arch} out={ff_out_bw:.1f}B/c):")
     print(f"        {'Model':<15} | {'Prefill(S=512) 1L':>17} | {'GEMM%':>6} | {'Eff TOPS':>8} | {'Decode(Ctx=2K) 1L':>17} | {'Tok/s (1T / 4T)':>19}")
     print("        " + "-" * 96)
     for name, layers, d, hq, hkv, ffn, sp, sc, bsz in [
@@ -136,10 +138,12 @@ def main():
         hd = d // hq
         d_kv = hkv * hd
         gc = lambda m, n, k: max(1, math.ceil((m * n * k) / macs_c))
-        xc = lambda nb: max(1, math.ceil(nb / ext_bw_bytes_c))
-        w_qkv = 2 * (d * d + 2 * d * d_kv) / 4.71
-        w_o   = 2 * (d * d) / 4.71
-        w_ffn = 2 * (3 * d * ffn) / 4.71
+        # Physical DRAM/L2 input BW is strictly ext_bw_bytes_c (64 B/c); do NOT double-count decompressor ratio!
+        xc = lambda nb: max(1, math.ceil(nb / float(ext_bw_bytes_c)))
+        w_ratio = 3.76 if dec_arch == "FIXED_FAST" else 3.76
+        w_qkv = 2 * (d * d + 2 * d * d_kv) / w_ratio
+        w_o   = 2 * (d * d) / w_ratio
+        w_ffn = 2 * (3 * d * ffn) / w_ratio
         c_rms = max(1, (3 * sp * d) // (4 * lanes))
         c_sm  = max(1, (3 * sp * sp) // (2 * lanes))
         c_swi = max(1, (sp * ffn) // (2 * lanes))
@@ -153,8 +157,8 @@ def main():
         gemm_p = t2 + hq * (c_qk + c_sv) + gc(sp, d, d) + 2 * c_up + c_dn
         ops_p = 2 * (sp * d * d + 2 * sp * d * d_kv + hq * (2 * sp * sp * hd) + sp * d * d + 3 * sp * d * ffn)
         tops_p = (ops_p / tot_p) * freq_mhz / 1e6
-        w_tot = 2 * (2 * d * d + 2 * d * d_kv + 3 * d * ffn) / 4.71
-        kv_b  = 2 * (2 * sc * d_kv) / 4.92
+        w_tot = 2 * (2 * d * d + 2 * d * d_kv + 3 * d * ffn) / w_ratio
+        kv_b  = 2 * (2 * sc * d_kv) / 3.76
         c_dma = xc(w_tot + kv_b)
         c_gm  = gc(bsz, d, d) + 2 * gc(bsz, d_kv, d) + hq * (gc(bsz, sc, hd) + gc(bsz, hd, sc)) + gc(bsz, d, d) + 3 * gc(bsz, ffn, d)
         tot_d = max(c_dma, c_gm) + 64

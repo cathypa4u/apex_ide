@@ -90,6 +90,16 @@ REQUIRED_UPSTREAM_IPS = [
         "required_for_compile": True,
     },
     {
+        "name": "APEX SSOT Pod/System NoC",
+        "role": "Cfg-driven Asymmetric Dual-Plane FlooNoC Pod & System Hierarchy",
+        "disk_globs": ["rtl/generated/apex_noc_pod_gen.sv", "rtl/generated/apex_system_top_gen.sv"],
+        "flist_file": "build/apex_system_rtl.flist",
+        "flist_match": "apex_noc_pod_gen.sv",
+        "rtl_bind_file": "rtl/generated/apex_pod_top_gen.sv",
+        "rtl_bind_regex": r"\bapex_noc_pod_gen\b",
+        "required_for_compile": True,
+    },
+    {
         "name": "pulp-platform/event_unit_flex (MAGIA)",
         "role": "Hardware Event Unit (IRQ, WFE, Barriers, Mutexes)",
         "disk_globs": [".bender/git/checkouts/event_unit_flex-*/rtl/event_unit_top.sv"],

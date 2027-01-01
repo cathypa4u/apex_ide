@@ -1,0 +1,243 @@
+# =============================================================================
+# APEX-LLM v51 Config-Driven SSOT Preset: 16 x (4, 32, 8) Unified Mantissa/INT DPE
+#   - Configurable Geometry: N=16 blocks x (in_row=4, dp_len=32, out_col=8)
+#   - Auto-Derived TCDM Ports: A=1024b (4*32*8b), B=1024b (8*32*4b), C=512b
+#   - Zero TCDM BW Increase -> 32.77 TOPS (W4A8 @ 1 GHz), Unified 8u x 4u MXFP/INT/BF16
+#   - 16-cycle Activation-Stationary (head_dim=128 1:1) + 32 KiB Dual-Port Psum SRAM
+# =============================================================================
+project:
+  name: "apex_sys_2pod_hbm_512g"
+  version: "51.0.0"
+  target_freq_mhz: 1000
+  baseline_pulp_common_cells: "1.38.0"
+
+mesh:
+  rows: 2
+  cols: 2
+  floonoc_wide_bits: 512
+  floonoc_narrow_bits: 32
+  fractalsync_enable: true
+
+pod:
+  rows: 2
+  cols: 2
+  sync_tree: "fractal_sync_2x2"
+  dram_channels: 1
+  pod_bw_gbs: 256
+
+system:
+  pod_rows: 1
+  pod_cols: 2
+  dram_type: "HBM3E_2CH"
+  dram_bw_gbs: 512
+
+noc:
+  topology: "2D_MESH_HIER"          # 2D_MESH_FLAT | 2D_MESH_HIER
+  arch: "ASYMMETRIC_DUAL_PLANE"     # SINGLE_PLANE | ASYMMETRIC_DUAL_PLANE
+  wide_bits: 512
+  narrow_bits: 32
+  wgt_plane_multicast: false        # Weight Plane: Unicast-only (EnMulticast=0)
+  act_plane_multicast: true         # Act/Collective Plane: XY-Mask Multicast (EnMulticast=1)
+  pod_link_bits: 512
+  planes_per_pod_edge: 2
+  virtual_channels: 2
+
+upstream_ips:
+  cv32e40x: true
+  spatz_vpu: true
+  cvfpu: true
+  common_cells: true
+  obi: true
+  axi: true
+  floo_noc: true
+  event_unit_flex: true
+  fractal_sync: true
+  snax_cluster: true
+
+tile:
+  tile_id_default: 0
+  control_core: "cv32e40x"
+  shared_icache_enable: true
+  shared_icache_kb: 16           # 16 KB Shared I-Cache (Tile Main CV32 + RVV-CC CV32)
+  shared_icache_banks: 2         # 2-Bank interleaved SRAM
+  event_unit_enable: true
+  pulp_cluster_enable: false
+  rvv_cc_enable: true
+
+rvv_cc:
+  ctrl_core: "cv32e40x"          # Dedicated 2nd CV32E40X inside RVV-CC (Dual-CV32 Tile)
+  l0_ibuf_bytes: 1024            # 1 KB L0 I-Buffer (misses refill from Tile Shared I-Cache)
+  issue_queue_depth: 16          # 16-entry Decoupled CV-X-IF -> Spatz Issue Queue
+  fast_vsetvl_en: true           # 1-Cycle vsetvl / vsetivli Fast-Path (0 RAW stall)
+  acc_reg_slice_en: true         # 1-Stage 1 GHz Decoupling Reg-Slice (CV-X-IF -> Spatz)
+  max_ukernels: 32               # 32-slot HW Dispatch Table (256-Op extensible APEX-CMD)
+  ventaglio_enable: false        # Optional Ventaglio Sparse Tensor Contraction (SpMM/SpMV)
+  ventaglio_streams: 2           # Number of Sparse Post-Inc Address Streams when enabled
+
+tcdm:
+  total_kb: 1024
+  num_banks: 64
+  bank_width_bits: 64
+  superbank_banks: 8
+  auto_scale_sb_width: true
+  pipeline_stages: 2
+  lines_per_sb: 64
+  scale_sram_words: 256
+  wide_narrow_split: true
+  xor_swizzle_enable: true
+  pingpong_partition_enable: true
+  mxfp_blk_layout: "SoA_SPLIT"
+  mxfp_blk_size: 32
+
+gemm:
+  slot: "magia_redmule_replacement"
+  mmio_base: 0x00100000
+  # Configurable Block-DPE Geometry: N x (in_row, dp_len, out_col)
+  dpe_blocks: 16
+  dpe_in_row: 4
+  dpe_dp_len: 32
+  dpe_out_col: 8
+  dpe_act_bits: 8
+  dpe_wgt_bits: 4
+  act_stationary_cycles: "auto"    # Auto = 16 cycles (128 output cols = head_dim)
+  systolic_group_size: 4           # 1-cyc Weight pipe reg every 4 blocks (fanout <= 4)
+  decode_bcast_en: true            # Dual-Mode: Decode M=1..4 Act-Broadcast
+  # Auto-Derived TCDM Ports from DPE dimensions (A=1024b, B=1024b, C=512b)
+  hci_a_bits: "auto"
+  hci_b_bits: "auto"
+  hci_c_bits: "auto"
+  # Legacy compatibility fields
+  mesh_row: 8
+  mesh_col: 16
+  base_k: 16
+  acc_scale: 2
+  drain_rows: 1
+  rtl_mesh_row: 8
+  rtl_mesh_col: 8
+  rtl_base_k: 16
+  rtl_acc_scale: 2
+  rtl_drain_rows: 1
+  rf_fold_factor: 2
+  pipe_stage_mul: true
+  cmd_queue_depth: 4
+  shadow_csr_depth: 2
+  agu_dims: 3
+
+spatz_vpu:
+  vlen_bits: 1024
+  dlen_bits: "auto"
+  num_lanes: 32
+  supported_in_fmts: "FP32,FP16,BF16,FP8_E4M3,FP8_E5M2,INT8,INT16"
+  lut_sfu_enable: true
+  lut_banks: 4
+  lut_entries: 128
+  lut_entry_bits: 16
+  lut_range_reduction: true
+  lut_mmio_base: 0x00101800
+  dual_mode_vlsu_enable: true
+  ssr_mmio_base: 0x00101000
+  ssr_fifo_depth: 8
+  ssr_num_channels: 4
+
+reshuffler:
+  architecture: "BIFURCATED_SLICED"
+  macro_transpose_beats: 4
+  macro_bitwidths: "4,6,8,16,32"
+  micro_slice_bits: 512
+  micro_bitwidths: "4,8,16,32"
+
+xdma:
+  mmio_base: 0x00102000
+  l2_width_bits: "auto"
+  tcdm_width_bits: "auto"
+  inline_transpose_enable: true
+  inline_mxfp11_decode_enable: true
+  decompressor_arch: "FIXED_FAST"  # v51: Fixed-Length 3:4 Gearbox (Dense/Pal3/6b->8b/ExpIdx) + 1024b Bypass #1
+  decompressor_ways: 32
+  pipe_stage_recon: true
+  split_scale_stream_enable: true
+  dual_channel_rw_enable: true     # v42 Dual-Channel xDMA (Read Prefetch || KV Writeback)
+
+# =============================================================================
+# v38 Standardized Macro-ISA, FU Socket Topology & Configurable Bypass Matrix
+# =============================================================================
+kv_compressor:
+  enable: true
+  tier1_inline_enable: true        # Tier 1: Inline 1 GHz Mixed KV Quantizer (VPU/Dual-Ch xDMA)
+  tier2_sparse_evict_enable: false # Tier 2: Adaptive Long-Context Mixed-Type + Ventaglio Sparse KV
+  mixed_format_enable: true
+  supported_formats: "MXFP4,MXFP6,MXFP8,ZP_INT4,ZP_INT6,ZP_INT8"
+  default_k_fmt: "ZP_INT4"         # Per-Channel Asymmetric ZP-INT4 (4/6/8-bit Mixed, no 2-bit)
+  default_v_fmt: "MXFP4"           # Per-Token OCP MXFP4 (reuses 11-Fmt Decompressor & Scale SRAM)
+  sink_pages: 4                    # Attention Sink pages protected in 8-bit (KIVI8/MXFP8)
+  recent_pages: 8                  # Recent sliding window in 6-bit (KIVI6/MXFP6)
+  cold_age_pages: 24               # Far cold pages kept at 4-bit floor + Ventaglio Sparse Eviction
+  key_ring_tokens: 32              # 32-Token L1 Key Ring Buffer for Per-Channel flush
+  supported_block_sizes: "32,64,128" # Variable BLK=32/64/128 (0% GEMM MAC overhead)
+  mxfp_block_size: 32              # OCP MXFP standard BLK=32
+  zp_int_block_size: 64            # ZP-INT optimal BLK=64 (5.9% meta overhead)
+  colocated_soa_meta_header: true  # Single contiguous DRAM/L2 AXI4 burst (Meta + Payload)
+  pte_64bit_embedded_fmt: true     # 64-bit L1-resident PTE with k_fmt/v_fmt/comp_beats/evicted
+
+cmd_ctrl:
+  isa_version: "48.0.0"
+  cmd_width_bits: 256
+  envelope_bits: 96
+  payload_bits: 160
+  ring_depth_log2: 6               # 64 x 32B = 2 KB L1 Command Ring
+  split_queue_depth: 4             # Per-FU independent OoO Dispatch Queue depth
+  num_barriers: 8                  # 8-Slot Named Hardware Barrier Pool (BAR[0..7])
+  ooo_issue_across_fu: true        # True 4-Way Superscalar OoO Issue across FUs
+  parallel_fu_commit: true         # Per-FU parallel socket commit (0 inter-FU stall)
+
+fu_topology:
+  num_fus: 4
+  fu0_name: "APEX_GEMM"
+  fu0_type: "GEMM_DPE"
+  fu0_ctrl_if: "APEX_FU_SOCKET_PARALLEL"
+  fu0_data_if: "TCDM_A1024_B1024_C512"
+  fu0_queue_depth: 4
+  fu0_base_latency_cyc: 32
+  fu0_micro_reshuf_en: true        # Inline Micro-Reshuffler on GEMM Port A & B
+  fu1_name: "APEX_XDMA"
+  fu1_type: "XDMA_MXFP11"
+  fu1_ctrl_if: "APEX_FU_SOCKET_PARALLEL"
+  fu1_data_if: "AXI512_TCDM512_SCALE"
+  fu1_queue_depth: 4
+  fu1_base_latency_cyc: 16
+  fu1_micro_reshuf_en: false       # Optional Micro-Reshuffler (Macro 2D enabled in xdma)
+  fu2_name: "APEX_VPU_SSR"
+  fu2_type: "VPU_SSR_LUT"
+  fu2_ctrl_if: "APEX_FU_SOCKET_PARALLEL"
+  fu2_data_if: "TCDM_PORT3_1024B"
+  fu2_queue_depth: 4
+  fu2_base_latency_cyc: 12
+  fu2_micro_reshuf_en: true        # Inline Micro-Reshuffler on VPU SSR Streamer
+  fu2_lut_sfu_en: true             # 4-Bank Resident LUT-SFU (exp/rsqrt/silu/gelu)
+  fu2_fused_epilogue_en: true      # 4-Stage Deep-Pipelined Fused Epilogue
+  fu3_name: "APEX_RVV_CC"
+  fu3_type: "RVV10_CV32_SPATZ_NO_FP64"
+  fu3_ctrl_if: "APEX_FU_SOCKET_1CYC_WFE"
+  fu3_data_if: "TCDM_PORT3_1024B_SHARED"
+  fu3_queue_depth: 4
+  fu3_base_latency_cyc: 16
+  fu3_micro_reshuf_en: false       # Optional Micro-Reshuffler on RVV-CC VLSU Read
+
+bypass_matrix:
+  num_links: 2
+  byp0_name: "BYP_XDMA_TO_GEMM_B"
+  byp0_enable: true
+  byp0_channel_id: 1
+  byp0_src_fu: 1
+  byp0_dst_fu: 0
+  byp0_width_bits: 1024
+  byp0_skid_depth: 4
+  byp0_sync_mode: "HW_VALID_READY"
+  byp1_name: "BYP_GEMM_C_TO_VPU"
+  byp1_enable: true
+  byp1_channel_id: 2
+  byp1_src_fu: 0
+  byp1_dst_fu: 2
+  byp1_width_bits: 512
+  byp1_skid_depth: 4
+  byp1_sync_mode: "HW_VALID_READY"

@@ -1,4 +1,9 @@
-# Scalable Multi-Cluster LLM Weight Inline Decoder IP (v3 — Configurable 256b/512b AXI-Stream, 100% 512b Throughput)
+> **[LEGACY / SUPERSEDED BY v51 FIXED-FAST DECOMPRESSOR]**
+> 이 문서는 레거시 **32-way Huffman v3 디컴프레서**(`rtl/decompressor/`, `306.4 kGE`, `LTP = 103–128`)의 참고 문서입니다.
+> 현재 활성 **v51 APEX** 타일은 **Fixed-Length Fast 3:4 Gearbox + `1024b` Bypass #1 packer**([apex_mxfp11_decompressor.sv](file:///home/antigravity/cathypa4u/apex_ide/rtl/apex_mxfp11_decompressor.sv), **`52.50 kGE`, -82.9% 면적, `LTP = 21`**, `64 GB/s in → 85.3 GB/s out`)를 사용합니다.
+> 최신 구조는 [README.md](../README.md) 및 [ARCHITECTURE_HYBRID_MAGIA_SNAX.md](ARCHITECTURE_HYBRID_MAGIA_SNAX.md)를 참조하세요.
+
+# Scalable Multi-Cluster LLM Weight Inline Decoder IP (v3 — Legacy Reference)
 
 11개 주요 LLM 가중치 포맷(`MXFP4/6/8/E2M5`, `BLK_ZP_INT4/8`, `FP10`, `FP16`, `BF16`)을 **런타임(`fmt_sel[3:0]`)에 동적 전환**하며 무손실 복원하는 확장형 멀티클러스터 인라인 디코더 IP입니다.
 

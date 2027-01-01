@@ -1,7 +1,47 @@
 {
-  "schema": "apex_compiler_target_v39",
+  "schema": "apex_compiler_target_v51",
   "project": "apex_tile_32tops_dpe_16x4x32x8",
   "target_freq_mhz": 1000,
+  "pod": {
+    "rows": 2,
+    "cols": 2,
+    "tiles": 4,
+    "sync_tree": "fractal_sync_2x2",
+    "dram_channels": 1,
+    "pod_bw_gbs": 256
+  },
+  "system": {
+    "pod_rows": 1,
+    "pod_cols": 1,
+    "num_pods": 1,
+    "total_tiles": 4,
+    "dram_type": "LPDDR5X_LP6",
+    "dram_bw_gbs": 256
+  },
+  "noc": {
+    "topology": "2D_MESH_HIER",
+    "arch": "ASYMMETRIC_DUAL_PLANE",
+    "wide_bits": 512,
+    "narrow_bits": 32,
+    "dual_plane": true,
+    "wgt_plane_multicast": false,
+    "act_plane_multicast": true,
+    "pod_link_bits": 512,
+    "planes_per_pod_edge": 2,
+    "virtual_channels": 2
+  },
+  "upstream_ips": {
+    "cv32e40x": true,
+    "spatz_vpu": true,
+    "cvfpu": true,
+    "common_cells": true,
+    "obi": true,
+    "axi": true,
+    "floo_noc": true,
+    "event_unit_flex": true,
+    "fractal_sync": true,
+    "snax_cluster": true
+  },
   "tcdm": {
     "total_kb": 1024,
     "superbanks": 8,

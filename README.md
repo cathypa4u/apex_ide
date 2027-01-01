@@ -1,98 +1,146 @@
-# APEX-LLM v51 Unified Tile & Multi-Tile IDE (`apex_magia_snax_ide_v11`)
+# APEX-LLM Hybrid Tile / Pod / System Architecture (v51)
 
-Config-driven **1 GHz** Dual-CV32E40X NPU Tile & 2D Mesh integrated development environment (**v51 Finalized Architecture**):
-- **GEMM Scale-Up (`16×(4,32,8)` = `32.77 TOPS/Tile`, `131.07 TOPS` 4-Tile Pod @ 1 GHz):** Keeps existing TCDM topology (**8×512b SB = `4,096 b/cyc`**: `2 SB → 1,024b` for GEMM A, GEMM B, VPU/RVV-CC; `1 SB → 512b` for C-Drain, xDMA) and `512b` FlooNoC (`ACT_STAT_CYC=16`, `32 KiB` Ping-Pong Psum SRAM, `0.512 TOPS/(GB/s)`).
-- **Unified `8u × 4u` Sign-Magnitude Mantissa/INT DPE (`rtl/gemm/apex_blk_dpe_unit.sv`):** Supports all cross-format combinations (`MXFP4/6/8`, `ZP_INT4/6/8`, `BF16`, legacy signed `INT8×INT4`) with 1-pass primary ops (`MXFP8×MXFP4`, `MXFP8×ZP_INT4`, `ZP_INT8×ZP_INT4`), 2-level hierarchical micro-exponent alignment (`19b → 21b`) with 3-level balanced max/adder trees, Zero-Point factoring, operand isolation, and dual INT32/FP32 Psum SRAM accumulation. **Yosys `1×32×1`: `46.32 kGE` (`31,443` cells, `-7.1%` vs serial loop), techmap `LTP=174`** (for physical 1 GHz closure, split S1 into `S1a: mul+gmax` / `S1b: align+add`).
-- **Fixed-Length Fast Decompressor (`rtl/apex_mxfp11_decompressor.sv`, Zero-Huffman):** Replaces the 32-way Huffman cluster (`~306.4 kGE`, ABC NAND `LTP=103–128`) with a 2-stage **3:4 Fixed Gearbox** (`Dense 4b/6b/8b`, `4b 3b-Palette`, `6b→8b 0-cycle Up-Cast`, `8b/BF16 Block-Exp Index`) + **double-beat `1024b` Bypass #1 packer** (**`52.50 kGE`, `-82.9%` area, `LTP=21`, `64 GB/s in → 85.3 GB/s out`**).
-- **Tile Shared I-Cache (`rtl/ctrl/apex_shared_icache.sv`):** Owned by the Tile (`tile.shared_icache_kb: 16`, 2-Bank), shared between **Core 0 (Tile Main CV32E40X)** and **Core 1 (RVV-CC Dedicated CV32E40X L0 miss refill)**.
-- **RVV-CC Core Complex (`rtl/ctrl/apex_rvv_cc_core.sv` + `apex_cvxif_spatz_adapter.sv`):** Dedicated 2nd `cv32e40x_core` (`X_EXT=1`) + **1 KB Local L0 I-Buffer** (`rvv_cc.l0_ibuf_bytes: 1024`) + **CV-X-IF → Spatz VPU Adapter** (16-entry Decoupled Issue Queue, 1-Cycle `vsetvl` Fast-Path, 1-Stage 1 GHz Reg-Slice, FP64 excluded).
-- **APEX-CMD v39 4-Way Split-Queue OoO Controller:** 256-bit `Envelope + Payload` Macro-ISA, 4 independent Per-FU Split Queues (zero HoL Blocking), 8-Slot Named Hardware Barriers (`BAR[0..7]`), and 4-Way Parallel FU Socket Commit.
-- **Low-Power 1R1W RF/SRAM Circular FIFOs (`rtl/common/apex_fifo_rf_1r1w.sv`):** `SYNC_RD=1` true 1-cycle synchronous SRAM read + 2-entry unreset FWFT skid buffer on `u_byp1_fifo` (`64×1024b`).
-- **Compressor Placement:** **FU1: xDMA** contains the **Fixed-Fast Decompressor** only. Online 4/6/8-bit Mixed KV-Cache compression lives in `rtl/ctrl/apex_kv_compressor.sv` inside the Tile Control Plane (`MBOX+0xA0..0xAC`).
-- **Upstream IP Bindings (`scripts/verify_upstream_bindings.py` — 10/10 PASS):** Direct bindings to `cv32e40x_core`, `spatz`, `common_cells`, `cvfpu (fpnew)`, `obi_demux`, `4× floo_router`, `event_unit_top`, `fractal_sync_2x2`.
-- **v51 Verified Results (`16×(4,32,8)` = 32.77 TOPS):** `tb_fixed_fast_decompressor.cpp` **5/5 PASS** (`85.3 GB/s` 3:4 + `1024b` Bypass #1); `make sim-gemm-dpe` Tests 1–6 **PASS** (8,192 Prefill BIT-EXACT, `ZP_INT8×ZP_INT4 (zp=5)` 16/16 BIT-EXACT, `MXFP8×MXFP4`/`MXFP8×ZP_INT4` FP32 PASS, ClockGate **93.8%**); `sw-full-layer` Prefill **993 cyc (96.7% GEMM / 97.3% Busy)** / Decode **797 cyc (96.1% GEMM / 96.9% Busy)**; `sw-onnx-mlir-e2e` Naive 988 → Opt Prefill **877 cyc (1.13×, 93.4% GEMM)** / Decode **652 cyc (1.52×, 93.0% GEMM)**; `sw-mlir-layer` Naive 828 → Opt **812 cyc (93.3% GEMM)**; `sw-prod-pic-e2e` L0 **885** / L1 **890** / KV **92 cyc**.
+> **Config-Driven SSOT (Single Source of Truth)** 기반 **LLM 추론 가속기** — `arch_spec.yaml` 하나로 **Tile → Pod (`2×2`) → Multi-Pod System (`1/2/4 Pod`) → 비대칭 듀얼 플레인 FlooNoC → 컴파일러 JSON/C 헤더 → GVSoC/Verilator 검증**을 일괄 재생성합니다.
 
-## Architecture Overview
+---
 
-See [docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md](docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md) for the complete specification and all **6 detailed Mermaid diagrams** (4-Tile Mesh, APEX Single Tile, xDMA, GEMM, VPU, RVV_CC).
+## 1. 핵심 아키텍처 요약 (v51 Active Baseline)
 
-```mermaid
-flowchart TD
-    L2["Shared L2 Wide Port (512b @ 1 GHz = 64 GB/s)"]
-    subgraph MESH["apex_multitile_mesh_top (2x2 Mesh, 65.54 TOPS INT8 / 4 MB L1)"]
-        NOC["apex_floo_noc_2x2_wide (4x Upstream floo_router, XY-Mask Broadcast)"]
-        EF["4x Eject FIFO (16x512b apex_fifo_rf_1r1w)"]
-        T0["Tile 0 (0,0)"]
-        T1["Tile 1 (0,1)"]
-        T2["Tile 2 (1,0)"]
-        T3["Tile 3 (1,1)"]
-        FS["apex_fractal_sync_tree (Upstream fractal_sync_2x2)"]
-        NOC --> EF
-        EF --> T0
-        EF --> T1
-        EF --> T2
-        EF --> T3
-        T0 <--> FS
-        T1 <--> FS
-        T2 <--> FS
-        T3 <--> FS
-    end
-    L2 --> NOC
-```
+| 항목 | 사양 (1-Tile) | 4-Tile Pod (`2×2`) | 4-Pod System (`2×2` Pods) |
+| :--- | :--- | :--- | :--- |
+| **GEMM Block-DPE** | `16 × (4, 32, 8)` Unified `8u×4u` | 4 Tiles | 16 Tiles |
+| **Peak Throughput (@ 1 GHz)** | **`32.77 TOPS`** (W4A8) | **`131.07 TOPS`** | **`524.29 TOPS`** |
+| **L1 TCDM (`8 × 512b` SB)** | **`1,024 KiB`** (`512 GB/s` agg) | **`4.0 MB`** | **`16.0 MB`** |
+| **DRAM / Pod BW** | `64 GB/s` (xDMA in) | `256 GB/s` (LPDDR5X/LP6) | `1,024 GB/s` (HBM3E) |
+| **Decompressor** | **Fixed-Fast 3:4 Gearbox** (`64 → 85.3 GB/s`) | Per-Tile | Per-Tile |
+| **NoC Topology** | — | **Asymmetric Dual-Plane FlooNoC** | Hierarchical Multi-Pod |
+| **Control Cores** | Dual `CV32E40X` (Main + RVV-CC) | 8 Cores + `fractal_sync_2x2` | 32 Cores |
+| **Vector / SFU** | `Spatz` RVV 1.0 (`1024b`, No FP64) + 4-Bank LUT | Per-Tile | Per-Tile |
+
+### 주요 마이크로아키텍처 특징
+1. **Unified `8u × 4u` Sign-Magnitude Mantissa/INT DPE** (`rtl/gemm/`):
+   - 단일 데이터패스로 `MXFP4/6/8`, `ZP_INT4/6/8`, `BF16`, `INT8×INT4` 교차 연산 지원.
+   - 2단계 계층적 micro-exponent 정렬(`19b → 21b`), 3단계 밸런스드 max/adder 트리, Zero-Point factoring, operand isolation, `32 KiB` Dual-Port INT32/FP32 Psum SRAM.
+   - Yosys (`1×32×1`): **`46.32 kGE`** (`31,443` cells, `995 DFFR`, 기존 직렬 `49.84 kGE` 대비 **−7.1%**), Techmap **`LTP = 174`**.
+2. **Fixed-Length Fast 3:4 Decompressor + `1024b` Bypass #1** (`rtl/apex_mxfp11_decompressor.sv`):
+   - 레거시 32-way Huffman(`306.4 kGE`, `LTP 103–128`) 제거 → `Dense 4b/6b/8b`, `4b 3b-Palette`, `6b→8b 0-cycle Up-Cast`, `8b/BF16 Block-Exp Index` + double-beat `1024b` packer (`64 GB/s in → 85.3 GB/s out`).
+   - Yosys: **`52.50 kGE`** (**−82.9%** 면적 절감), **`LTP = 21`**.
+3. **TCDM `8 × 512b` Superbank (Dual-SB `1,024b` 본딩)**:
+   - Port 0 (`GEMM A`): **1,024b** (`2 SB`, R) / Port 1 (`GEMM B`): **1,024b** (`2 SB`, R) / Port 2 (`C-Drain`): **512b** (`1 SB`, W) / Port 3 (`VPU / RVV-CC`): **1,024b** (`2 SB`, R/W) / Port 4 (`xDMA`): **512b** (`1 SB`, R/W).
+   - Fixed-Fast 출력 **`85.3 GB/s`**는 Port B / Bypass #1 (`128 GB/s`)의 **`66.6%`**만 점유하며, Ridge Point가 $B^*_{64G}=128 \rightarrow B^*_{85.3G}=96$으로 내려와 **Decode/Speculative (`B=1..95`) 구간에서 100% BW 이득 흡수**.
+4. **비대칭 듀얼 플레인 NoC (Asymmetric Dual-Plane FlooNoC)**:
+   - **Weight Plane**: Unicast-only (`EnMulticast=0`)로 면적/전력 최적화.
+   - **Act/Collective Plane**: XY-Mask Hardware Multicast (`EnMulticast=1`)로 Broadcast/Collective 가속.
+
+---
+
+## 2. 시스템 계층 다이어그램
 
 ```mermaid
-flowchart TD
-    subgraph CTRL["Control Plane (apex_hybrid_tile_upstream_top)"]
-        C0["Core 0: Main cv32e40x_core"] <--> IC["16 KB 2-Bank Shared I-Cache"]
-        C1["Core 1: RVV-CC cv32e40x + 1KB L0"] <--> IC
-        C0 --> FETCH["APEX-CMD 4-Way Split-Queue + BASE[0:7] Bridge"]
-        C0 --> KVC["apex_kv_compressor (MBOX+0xA0)"]
-        C0 --> EVT["apex_event_unit (event_unit_top)"]
+flowchart TB
+    subgraph SYS["APEX Multi-Pod System (cfg: system_1pod / 2pod / 4pod)"]
+        direction TB
+        subgraph POD0["Pod 0 (2x2 Tiles, 131.07 TOPS, 4 MB L1, 256 GB/s)"]
+            direction LR
+            T0["Tile (0,0)\n32.77T / 1MB"]
+            T1["Tile (1,0)\n32.77T / 1MB"]
+            T2["Tile (0,1)\n32.77T / 1MB"]
+            T3["Tile (1,1)\n32.77T / 1MB"]
+            NOC_W["Weight Plane\nFlooNoC (EnMC=0)"]
+            NOC_A["Act/Coll Plane\nFlooNoC (EnMC=1)"]
+            FS["fractal_sync_2x2"]
+            T0 --- NOC_W --- T1
+            T2 --- NOC_W --- T3
+            T0 --- NOC_A --- T1
+            T2 --- NOC_A --- T3
+            FS --- T0 & T1 & T2 & T3
+        end
+        HBM["LPDDR5X / HBM3E\n256 / 512 / 1024 GB/s"]
+        HBM <==> NOC_W & NOC_A
     end
-    subgraph DATA["Data Plane (apex_hybrid_tile_top)"]
-        XDMA["FU1: xDMA (12-Fmt Dec + 2D Reshuf)"] -->|"Bypass #1 (64x1024b RF)"| GEMM["FU0: GEMM (8x4x32x8 Block-DPE)"]
-        GEMM -->|"Bypass #2 (16x1024b RF)"| VPU["FU2: VPU (SSR + LUT + Epilogue)"]
-        RVVCC["FU3: RVV_CC (spatz + fpnew, No FP64)"]
-        TCDM["1 MB Shared L1 TCDM (8x512b SB) + SoA Scale SRAM"]
-        XDMA <--> TCDM
-        GEMM <--> TCDM
-        VPU <--> TCDM
-        RVVCC <--> TCDM
-    end
-    FETCH --> GEMM
-    FETCH --> XDMA
-    FETCH --> VPU
-    FETCH --> RVVCC
-    C1 <--> RVVCC
 ```
 
-## Initial Environment Setup (Fresh Workspace)
+---
+
+## 3. SSOT 재생성 환경 (Tile / Pod / System / NoC / Upstream IP)
+
+단일 YAML 설정 파일에서 모든 계층(Tile, Pod, System, NoC, Upstream IP 매니페스트, SW/컴파일러 헤더)을 재생성합니다.
+
+| 프리셋 | 구성 | 연산 / L1 / DRAM BW | NoC |
+| :--- | :--- | :--- | :--- |
+| [arch_spec.yaml](arch_spec.yaml) | Default 1 Pod (`2×2`) | `131.07T` / `4 MB` / `256 GB/s` | `2D_MESH_HIER` / Dual-Plane |
+| [configs/system_1pod_lp6_256g.yaml](configs/system_1pod_lp6_256g.yaml) | 1 Pod (`1×1` Pods = 4 Tiles) | `131.07T` / `4 MB` / `256 GB/s` (LP6) | `WgtMC=0, ActMC=1` |
+| [configs/system_2pod_hbm_512g.yaml](configs/system_2pod_hbm_512g.yaml) | 2 Pods (`1×2` Pods = 8 Tiles) | `262.14T` / `8 MB` / `512 GB/s` (HBM) | `WgtMC=0, ActMC=1` |
+| [configs/system_4pod_hbm_1024g.yaml](configs/system_4pod_hbm_1024g.yaml) | 4 Pods (`2×2` Pods = 16 Tiles) | `524.29T` / `16 MB` / `1024 GB/s` (HBM) | `WgtMC=0, ActMC=1` |
+
 ```bash
-make setup-all             # Install EDA tools (Verilator, Yosys, Bender), RISC-V GCC, and build GVSoC
-source env_apex.sh         # Load Bender / GVSoC PATH & PYTHONPATH
-make bootstrap             # Clone upstream HW repos (MAGIA, Spatz, FlooNoC, etc.) & apply CV32E40X patch
-make check-env             # Verify all tools are ready
+# 1) 선택 프리셋으로 Tile + Pod + System + NoC RTL, 헤더, 매니페스트 일괄 재생성
+make gen-system CFG=arch_spec.yaml
+make gen-system CFG=configs/system_4pod_hbm_1024g.yaml
+
+# 2) 전체 프리셋(Tile/Pod/System) + 11/11 Upstream IP 바인딩 검증
+make verify-ssot
 ```
 
-## Safe Workspace Update (Preserves GVSoC & `.bender/` Cache)
-```bash
-bash scripts/safe_update.sh ../apex_magia_snax_ide_v11_unified-v47_arch_final.zip
-```
+**자동 생성 산출물**:
+- `rtl/generated/apex_hybrid_cfg_pkg.sv` / `sw/hal/apex_hybrid_cfg.h` / `build/apex_compiler_target.json`
+- `rtl/generated/apex_noc_pod_gen.sv` (cfg-driven 비대칭 듀얼 플레인 `FlooNoC` 래퍼)
+- `rtl/generated/apex_pod_top_gen.sv` (`POD_ROWS×POD_COLS` Tiles + NoC + `fractal_sync_2x2`)
+- `rtl/generated/apex_system_top_gen.sv` (`SYS_POD_ROWS×SYS_POD_COLS` Pods + 전역 집계)
+- `build/apex_upstream_manifest.json` / `build/apex_system_summary.json` / `build/apex_system_rtl.flist`
 
-## Quick Verification Commands (WSL2)
+---
+
+## 4. 검증 결과 요약 (RTL / Yosys / 1B–2B ONNX BF16)
+
+### 4.1 1-Tile RTL Co-Sim (`16×(4,32,8)`, Dual-CV32E40X)
+| 테스트 / 펌웨어 | 결과 | 핵심 지표 |
+| :--- | :---: | :--- |
+| `tb_fixed_fast_decompressor` | **5/5 PASS** | `52.50 kGE`, `LTP = 21`, `64 → 85.3 GB/s` |
+| `make sim-gemm-dpe` | **6/6 PASS** | `8,192` MAC BIT-EXACT, `ZP_INT8×4` 16/16 BIT-EXACT, ClockGate `93.8%` |
+| `sw-full-layer` | **PASS** | Prefill **`993 cyc (96.7% GEMM)`** / Decode **`797 cyc (96.1% GEMM)`** |
+| `fw_v47_prod_pic_e2e.hex` | **PASS** | L0 `885` / L1 `890` / KV `92 cyc` |
+| `fw_onnx_mlir_e2e.hex` | **PASS** | Naive `988` → Opt Prefill **`877 cyc (1.13×)`** / Decode **`652 cyc (1.52×)`** |
+| `fw_mlir_llm_layer.hex` | **PASS** | Naive `828` → Opt **`812 cyc (93.3% GEMM)`** |
+| `fw_4tile_v38_cmd.hex` (4-Tile Mesh) | **PASS** | `1986 cyc`, **`3.94× L2 Inj Beats Saved`**, **`−98.6% MMIO`**, `FractalSync=1` |
+| `verify_upstream_bindings.py` | **11/11 OK** | `cv32e40x`, `spatz`, `fpnew`, `obi`, `axi`, `FlooNoC`, `SSOT NoC`, `event_unit`, `fractal_sync`, `snax` |
+
+### 4.2 BF16 vs Mixed-Type Weight/KV 정확도 및 실 동작성능 (`make bench-1b2b-onnx`)
+> 기본 실행은 로컬 체크포인트 미존재 시 **실제 차원(`d=2048, hq=32, hkv=8, ffn=8192`)의 heavy-tailed BF16 합성 가중치**로 평가하며, `--weights <path.safetensors|.npz>` 옵션으로 실제 HuggingFace 가중치를 바로 검증할 수 있습니다.
+> **DRAM 입력 BW는 물리 한계 `64.0 GB/s/Tile`로 정확히 계산**하며, Fixed-Fast 3:4 내부 출력(`85.3 GB/s`)은 Port B(`128 GB/s`) 한계 내에서 별도 표기합니다.
+
+| Profile (`Llama-3.2-1B`, `S=64`, `Ctx=2K`) | W-Comp | KV-Comp | xDMA Out | SQNR | CosSim | Decode `B=1` (`1T/4T`) | Spec `B=4` (`1T/4T`) | vs BF16 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **BF16 Baseline (Uncompressed)** | 1.00× | 1.00× | `64.0G` | ∞ | `1.000000` | `31.8 / 114.4` | `101.7 / 366.2` | **1.00×** |
+| `W=MXFP8 + KV BF16` | 1.94× | 1.00× | `85.3G` | **26.8 dB** | **0.998963** | `59.8 / 215.2` | `191.3 / 688.6` | 1.88× |
+| `W=MXFP6 + KV Strict (ZP6/MXFP8)` | 2.56× | 2.21× | `85.3G` | **25.3 dB** | **0.998517** | `80.9 / 291.4` | `259.0 / 932.4` | 2.55× |
+| **`W=Mixed(Attn/Dn=MXFP6,G/U=ZP4)+KV Tier2`** | **3.11×** | **4.92×** | `85.3G` | **18.0 dB** | **0.992060** | **`100.0 / 360.2`** | **`320.2 / 1152.5`** | **3.15×** |
+| `W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2` | 3.24× | 4.92× | `85.3G` | 17.0 dB | 0.990114 | `104.1 / 374.9` | `333.3 / 1199.7` | 3.28× |
+| `W=Mixed(Attn=MXFP6,Dn=ZP4,G/U=Pal3)+KV T2` | 3.96× | 4.92× | `85.3G` | 12.7 dB | 0.973996 | `126.6 / 455.8` | `405.2 / 1458.6` | 3.98× |
+| `W=ZP_INT4(B64) + KV Tier1 (ZP4/MXFP4)` | 3.76× | 3.76× | `64.0G` | 14.4 dB | 0.981937 | `119.7 / 430.8` | `382.9 / 1378.5` | 3.76× |
+| `W=MXFP4 Dense + KV Tier1 (ZP4/MXFP4)` | 3.76× | 3.76× | `64.0G` | 12.9 dB | 0.974194 | `119.7 / 430.8` | `382.9 / 1378.5` | 3.76× |
+| `W=4b 3b-Palette + KV Tier1 (ZP4/MXFP4)` | 4.92× | 3.76× | `85.3G` | 8.6 dB | 0.935149 | `154.9 / 557.6` | `495.6 / 1784.3` | 4.87× |
+
+### 4.3 GVSoC 1B–2B Full-Layer 사이클 예측 (`32.77 TOPS/Tile`, DRAM In `64 GB/s`, Mixed-Balanced+Tier2)
+| Model | Prefill (`S=512`) 1L | GEMM% | Eff TOPS | BF16 (`B=1`) | MixBal (`B=1`) | Gain | Tok/s `B=1` (`1T/4T`) | Spec `B=4` (`1T/4T`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **TinyLlama-1.1B** | 1,821,169 cyc | 79.2% | 25.94 T | 1,409,088 c | **423,413 c** | **3.33×** | **107.4 / 386.5** | **343.5 / 1236.7** |
+| **Llama-3.2-1B** | 2,355,387 cyc | 83.5% | 27.35 T | 1,966,144 c | **588,590 c** | **3.34×** | **106.2 / 382.3** | **339.8 / 1223.3** |
+| **Qwen2.5-1.5B** | 1,643,614 cyc | 92.0% | 30.13 T | 1,495,104 c | **449,479 c** | **3.33×** | **79.5 / 286.0** | **254.3 / 915.3** |
+| **Gemma-2-2B** | 2,696,379 cyc | 95.0% | 31.14 T | 2,635,840 c | **782,458 c** | **3.37×** | **49.2 / 177.0** | **157.3 / 566.3** |
+
+---
+
+## 5. 문서 & 실행 명령
+
+- **아키텍처 상세**: [docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md](docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md)
+- **GEMM DPE PPA**: [docs/GEMM_DPE_PPA_REPORT.md](docs/GEMM_DPE_PPA_REPORT.md)
+- **레거시 디컴프레서 참고**: [docs/README_DECOMPRESSOR_V3.md](docs/README_DECOMPRESSOR_V3.md)
+
 ```bash
-make validate-cfg-all      # Validate all 3 DPE presets & regenerate Data/Control Plane RTL + compiler JSON
-make sim-cvxif-v39         # CV-X-IF -> Spatz Adapter unit test (1-cyc vsetvl, FP64 reject, 16-entry IQ)
-make sim-rvv-cc-v39        # RVV-CC 1KB L0 I-Buffer + Shared I-Cache preload unit test
-make sim-cmd-v38           # 4-Lane Split-Queue Fetcher + Dynamic Sequencer unit test
-make sw-full-layer         # 1-Tile Real Dual-CV32 + Shared I-Cache Full-Layer Prefill/Decode + PagedKV/MoE
-make sw-rvv-cc-mixed       # 1-Tile Real CV32E40X Mode-A RVV-CC || Mode-B VPU Concurrent
-make sw-rvv-cc-e2e         # Real Dual-CV32E40X RVV 1.0 Binary E2E (SAXPY, RoPE+LUT, GEMM||xDMA||RVV)
-make sw-ventaglio-bench    # Ventaglio ON vs OFF Sparse SpMM/Attn SW Benchmark (Real CV32 RTL)
-make synth-ventaglio-compare # Yosys Area/GE Overhead Comparison (VENTAGLIO_EN=0 vs 1)
-make onnx-e2e-verify       # Real ONNX Full-Layer Accuracy (CosSim > 0.999) & DRAM BW
-make sim-base-bridge-v47   # Central Base Register Bank BASE[0..7] Race-Free Unit Test
-make sw-prod-pic-e2e       # v47 PIC Multi-Layer Ring + WeightSeg + Dynamic PagedKV PTE
-make sw-onnx-mlir-e2e      # ONNX->MLIR 4-Pass Opt vs Naive on Real Dual-CV32E40X RTL
-make sim-mesh-4tile-sw     # 4-Tile (2x2 Mesh, 65.54 TOPS) Real CV32E40X + FractalSync
+make verify-ssot            # 전체 Tile/Pod/System/NoC SSOT 재생성 + 11/11 Upstream IP 검증
+make sim-gemm-dpe           # Unified 8u×4u DPE 검증
+make sim-xdma-axi4          # xDMA + Fixed-Fast Decompressor 검증
+make bench-1b2b-onnx        # 1B-2B ONNX->MLIR 컴파일 + BF16 정확도 + GVSoC 사이클
+python3 gvsoc/run_gvsoc_mh_layer.py arch_spec.yaml
 ```

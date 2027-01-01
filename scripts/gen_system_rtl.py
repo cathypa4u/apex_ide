@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""
+APEX-LLM v51 Config-Driven SSOT System / Pod / NoC Generator
+------------------------------------------------------------
+Reads arch_spec.yaml (or configs/*.yaml) and generates the FULL hierarchy
+with REAL upstream IP bindings:
+  1. rtl/generated/apex_noc_pod_gen.sv     (Asymmetric Dual-Plane / Single-Plane FlooNoC)
+  2. rtl/generated/apex_pod_top_gen.sv     (Pod: POD_ROWS x POD_COLS Tiles + NoC + FractalSync)
+  3. rtl/generated/apex_system_top_gen.sv  (System: SYS_POD_ROWS x SYS_POD_COLS Pods + Hier Fabric)
+  4. build/apex_upstream_manifest.json     (Verified upstream IP inventory & bindings)
+  5. build/apex_system_summary.json        (Computed TOPS, L1, BW, NoC plane summary)
+  6. build/apex_system_rtl.flist           (Unified Verilator filelist for full system)
+
+Usage:
+  python3 scripts/gen_system_rtl.py [arch_spec.yaml]
+"""
+import glob
+import json
+import os
+import pathlib
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gen_arch_headers import parse_simple_yaml, resolve_dpe_and_ports
+
+
+UPSTREAM_IP_CATALOG = [
+    ("cv32e40x",        "openhwgroup/cv32e40x",             "Dual Control Core (Main + RVV-CC, CV-X-IF)",       ["third_party/cv32e40x/rtl/cv32e40x_core.sv"],                                       "rtl/apex_hybrid_tile_upstream_top.sv"),
+    ("spatz_vpu",       "pulp-platform/spatz_vpu",          "Mode-A RVV 1.0 VPU (No FP64)",                       ["third_party/spatz_vpu/hw/src/spatz.sv", ".bender/git/checkouts/spatz_vpu-*/hw/src/spatz.sv"], "rtl/wrappers/apex_rvv_cc_wrapper.sv"),
+    ("cvfpu",           "pulp-platform/cvfpu (fpnew)",      "IEEE-754 / BF16 / FP16 FPU Backend for Spatz",       [".bender/git/checkouts/fpnew-*/src/fpnew_top.sv", ".bender/git/checkouts/cvfpu-*/src/fpnew_top.sv"], "rtl/wrappers/apex_rvv_cc_wrapper.sv"),
+    ("common_cells",    "pulp-platform/common_cells",       "RTL Primitives (FIFOs, Arbiters, Regs)",             [".bender/git/checkouts/common_cells-*/include/common_cells/registers.svh"],        "build/spatz_vpu_rtl.flist"),
+    ("obi",             "pulp-platform/obi",                "OBI 1.2 Interconnect & Demux",                       [".bender/git/checkouts/obi-*/src/obi_demux.sv"],                                    "rtl/ctrl/apex_obi_demux.sv"),
+    ("axi",             "pulp-platform/axi",                "AXI4 Wide Burst Master/Slave Protocol",              [".bender/git/checkouts/axi-*/Bender.yml"],                                          "rtl/apex_xdma_reshuffler_shell.sv"),
+    ("floo_noc",        "FondazioneChipsIT/FlooNoC",        "Asymmetric Multi-Plane Wide Mesh NoC (floo_router)", [".bender/git/checkouts/floo_noc-*/hw/floo_router.sv", "third_party/FlooNoC/Bender.yml"], "rtl/generated/apex_noc_pod_gen.sv"),
+    ("event_unit_flex", "pulp-platform/event_unit_flex",    "Hardware Event Unit (IRQ, WFE, Barriers)",           [".bender/git/checkouts/event_unit_flex-*/rtl/event_unit_top.sv"],                  "rtl/ctrl/apex_event_unit.sv"),
+    ("fractal_sync",    "VictorIsachi/fractal_sync",        "O(log N) Hardware FractalSync Barrier Tree",         [".bender/git/checkouts/fractal_sync-*/hw/trees/fractal_sync_2x2.sv"],              "rtl/mesh/apex_fractal_sync_tree.sv"),
+    ("snax_cluster",    "KULeuven-MICAS/snax_cluster",      "SNAX Shadow-CSR & Streamer Reference Architecture",  ["third_party/snax_cluster/Bender.yml", "third_party/snax_cluster/README.md"],       "rtl/gemm/apex_gemm_dpe_tile_wrapper.sv"),
+]
+
+
+def emit_noc_pod_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc: dict) -> str:
+    n_tiles = pod_rows * pod_cols
+    data_w = noc["wide_bits"]
+    dual_plane = noc["arch"] == "ASYMMETRIC_DUAL_PLANE"
+    wgt_mc = 1 if noc["wgt_plane_multicast"] else 0
+    act_mc = 1 if noc["act_plane_multicast"] else 0
+
+    lines = [
+        f"// =============================================================================",
+        f"// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT",
+        f"// APEX-LLM v51 Cfg-Driven Pod NoC ({pod_rows}x{pod_cols} = {n_tiles} Tiles)",
+        f"//   Topology       : {noc['topology']}",
+        f"//   Architecture   : {noc['arch']} (DATA_W={data_w}b, Narrow={noc['narrow_bits']}b, VCs={noc['virtual_channels']})",
+        f"//   Weight Plane   : EnMulticast={wgt_mc} ({'MULTICAST' if wgt_mc else 'UNICAST-ONLY — area/power optimal'})",
+    ]
+    if dual_plane:
+        lines.append(f"//   Act/Coll Plane : EnMulticast={act_mc} ({'XY-MASK MULTICAST' if act_mc else 'UNICAST-ONLY'})")
+    lines += [
+        f"//   Upstream IP    : FondazioneChipsIT/FlooNoC (floo_router)",
+        f"// =============================================================================",
+        f'`include "floo_noc/typedef.svh"',
+        f"",
+        f"module apex_noc_pod_gen",
+        f"  import floo_pkg::*;",
+        f"#(",
+        f"  parameter int unsigned DATA_W   = {data_w},",
+        f"  parameter int unsigned MESH_X   = {pod_cols},",
+        f"  parameter int unsigned MESH_Y   = {pod_rows},",
+        f"  parameter int unsigned N_TILES  = MESH_X * MESH_Y",
+        f")(",
+        f"  input  logic                            clk_i,",
+        f"  input  logic                            rst_ni,",
+        f"",
+        f"  // Weight Plane Injection Port (Unicast-optimized, EnMulticast={wgt_mc})",
+        f"  input  logic                            wgt_inj_valid_i,",
+        f"  output logic                            wgt_inj_ready_o,",
+        f"  input  logic [DATA_W-1:0]               wgt_inj_data_i,",
+        f"  input  logic                            wgt_inj_bcast_i,",
+        f"  input  logic [1:0]                      wgt_inj_dst_x_i,",
+        f"  input  logic [1:0]                      wgt_inj_dst_y_i,",
+        f"  input  logic [1:0]                      wgt_inj_mask_x_i,",
+        f"  input  logic [1:0]                      wgt_inj_mask_y_i,",
+        f"  output logic [N_TILES-1:0]              wgt_tile_rx_valid_o,",
+        f"  input  logic [N_TILES-1:0]              wgt_tile_rx_ready_i,",
+        f"  output logic [N_TILES-1:0][DATA_W-1:0]  wgt_tile_rx_data_o,",
+        f"",
+        f"  // Activation / Collective Plane Injection Port (EnMulticast={act_mc})",
+        f"  input  logic                            act_inj_valid_i,",
+        f"  output logic                            act_inj_ready_o,",
+        f"  input  logic [DATA_W-1:0]               act_inj_data_i,",
+        f"  input  logic                            act_inj_bcast_i,",
+        f"  input  logic [1:0]                      act_inj_dst_x_i,",
+        f"  input  logic [1:0]                      act_inj_dst_y_i,",
+        f"  input  logic [1:0]                      act_inj_mask_x_i,",
+        f"  input  logic [1:0]                      act_inj_mask_y_i,",
+        f"  output logic [N_TILES-1:0]              act_tile_rx_valid_o,",
+        f"  input  logic [N_TILES-1:0]              act_tile_rx_ready_i,",
+        f"  output logic [N_TILES-1:0][DATA_W-1:0]  act_tile_rx_data_o,",
+        f"",
+        f"  // Hardware Telemetry",
+        f"  output logic [31:0]                     perf_wgt_inj_beats_o,",
+        f"  output logic [31:0]                     perf_act_bcast_flits_o,",
+        f"  output logic [31:0]                     perf_wgt_ucast_flits_o,",
+        f"  output logic [N_TILES-1:0][31:0]        perf_tile_rx_beats_o",
+        f");",
+        f"",
+        f"  // Weight Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast={wgt_mc})",
+        f"  apex_floo_noc_2x2_wide #(",
+        f"    .DATA_W ( DATA_W ),",
+        f"    .MESH_X ( MESH_X ),",
+        f"    .MESH_Y ( MESH_Y )",
+        f"  ) u_plane_weight (",
+        f"    .clk_i                ( clk_i                 ),",
+        f"    .rst_ni               ( rst_ni                ),",
+        f"    .l2_inj_valid_i       ( wgt_inj_valid_i       ),",
+        f"    .l2_inj_ready_o       ( wgt_inj_ready_o       ),",
+        f"    .l2_inj_data_i        ( wgt_inj_data_i        ),",
+        f"    .l2_inj_bcast_i       ( 1'b{wgt_mc} & wgt_inj_bcast_i ),",
+        f"    .l2_inj_dst_x_i       ( wgt_inj_dst_x_i       ),",
+        f"    .l2_inj_dst_y_i       ( wgt_inj_dst_y_i       ),",
+        f"    .l2_inj_mask_x_i      ( wgt_inj_mask_x_i      ),",
+        f"    .l2_inj_mask_y_i      ( wgt_inj_mask_y_i      ),",
+        f"    .tile_wide_rx_valid_o ( wgt_tile_rx_valid_o   ),",
+        f"    .tile_wide_rx_ready_i ( wgt_tile_rx_ready_i   ),",
+        f"    .tile_wide_rx_data_o  ( wgt_tile_rx_data_o    ),",
+        f"    .perf_l2_inj_beats_o  ( perf_wgt_inj_beats_o  ),",
+        f"    .perf_bcast_flits_o   (                       ),",
+        f"    .perf_ucast_flits_o   ( perf_wgt_ucast_flits_o),",
+        f"    .perf_tile_rx_beats_o ( perf_tile_rx_beats_o  )",
+        f"  );",
+        f"",
+    ]
+
+    if dual_plane:
+        lines += [
+            f"  // Activation / Collective Plane — REAL upstream FlooNoC 2D Mesh (EnMulticast={act_mc})",
+            f"  apex_floo_noc_2x2_wide #(",
+            f"    .DATA_W ( DATA_W ),",
+            f"    .MESH_X ( MESH_X ),",
+            f"    .MESH_Y ( MESH_Y )",
+            f"  ) u_plane_act_collective (",
+            f"    .clk_i                ( clk_i                 ),",
+            f"    .rst_ni               ( rst_ni                ),",
+            f"    .l2_inj_valid_i       ( act_inj_valid_i       ),",
+            f"    .l2_inj_ready_o       ( act_inj_ready_o       ),",
+            f"    .l2_inj_data_i        ( act_inj_data_i        ),",
+            f"    .l2_inj_bcast_i       ( 1'b{act_mc} & act_inj_bcast_i ),",
+            f"    .l2_inj_dst_x_i       ( act_inj_dst_x_i       ),",
+            f"    .l2_inj_dst_y_i       ( act_inj_dst_y_i       ),",
+            f"    .l2_inj_mask_x_i      ( act_inj_mask_x_i      ),",
+            f"    .l2_inj_mask_y_i      ( act_inj_mask_y_i      ),",
+            f"    .tile_wide_rx_valid_o ( act_tile_rx_valid_o   ),",
+            f"    .tile_wide_rx_ready_i ( act_tile_rx_ready_i   ),",
+            f"    .tile_wide_rx_data_o  ( act_tile_rx_data_o    ),",
+            f"    .perf_l2_inj_beats_o  (                       ),",
+            f"    .perf_bcast_flits_o   ( perf_act_bcast_flits_o),",
+            f"    .perf_ucast_flits_o   (                       ),",
+            f"    .perf_tile_rx_beats_o (                       )",
+            f"  );",
+        ]
+    else:
+        lines += [
+            f"  // Single-Plane Mode: Act/Collective shares Weight Plane",
+            f"  assign act_inj_ready_o        = 1'b0;",
+            f"  assign act_tile_rx_valid_o    = '0;",
+            f"  assign act_tile_rx_data_o     = '0;",
+            f"  assign perf_act_bcast_flits_o = 32'd0;",
+        ]
+
+    lines += ["", "endmodule", ""]
+    return "\n".join(lines)
+
+
+def emit_pod_top_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc: dict) -> str:
+    n_tiles = pod_rows * pod_cols
+    return f"""// =============================================================================
+// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
+// APEX-LLM v51 Pod Top: {pod_rows}x{pod_cols} = {n_tiles} Tiles + Asymmetric NoC + FractalSync
+// =============================================================================
+module apex_pod_top_gen
+  import apex_hybrid_cfg_pkg::*;
+#(
+  parameter int unsigned POD_ID    = 0,
+  parameter int unsigned POD_ROWS  = {pod_rows},
+  parameter int unsigned POD_COLS  = {pod_cols},
+  parameter int unsigned N_TILES   = POD_ROWS * POD_COLS,
+  parameter int unsigned DATA_W    = {noc['wide_bits']}
+)(
+  input  logic                                    clk_i,
+  input  logic                                    rst_ni,
+  input  logic [31:0]                             boot_addr_i,
+
+  // Narrow Instruction / ROData Fabric Ports (per tile)
+  output logic [N_TILES-1:0]                      tile_instr_req_o,
+  input  logic [N_TILES-1:0]                      tile_instr_gnt_i,
+  input  logic [N_TILES-1:0]                      tile_instr_rvalid_i,
+  output logic [N_TILES-1:0][31:0]                tile_instr_addr_o,
+  input  logic [N_TILES-1:0][31:0]                tile_instr_rdata_i,
+  output logic [N_TILES-1:0][31:0]                tile_rodata_addr_o,
+  input  logic [N_TILES-1:0][31:0]                tile_rodata_rdata_i,
+
+  // Pod Asymmetric Dual-Plane NoC Injection Ports
+  input  logic                                    wgt_inj_valid_i,
+  output logic                                    wgt_inj_ready_o,
+  input  logic [DATA_W-1:0]                       wgt_inj_data_i,
+  input  logic                                    wgt_inj_bcast_i,
+  input  logic [1:0]                              wgt_inj_dst_x_i,
+  input  logic [1:0]                              wgt_inj_dst_y_i,
+
+  input  logic                                    act_inj_valid_i,
+  output logic                                    act_inj_ready_o,
+  input  logic [DATA_W-1:0]                       act_inj_data_i,
+  input  logic                                    act_inj_bcast_i,
+  input  logic [1:0]                              act_inj_dst_x_i,
+  input  logic [1:0]                              act_inj_dst_y_i,
+
+  // Pod Status, FractalSync & Telemetry
+  output logic [N_TILES-1:0]                      tile_fw_done_o,
+  output logic                                    pod_all_done_o,
+  output logic                                    pod_fsync_pulse_o,
+  output logic [31:0]                             pod_fsync_count_o,
+  output logic [31:0]                             perf_wgt_inj_beats_o,
+  output logic [31:0]                             perf_act_bcast_flits_o,
+  output logic [31:0]                             perf_wgt_ucast_flits_o,
+  output logic [31:0]                             pod_total_tcdm_conflicts_o
+);
+
+  logic [N_TILES-1:0]                 wgt_rx_valid, wgt_rx_ready;
+  logic [N_TILES-1:0][DATA_W-1:0]     wgt_rx_data;
+  logic [N_TILES-1:0]                 act_rx_valid, act_rx_ready;
+  logic [N_TILES-1:0][DATA_W-1:0]     act_rx_data;
+  logic [N_TILES-1:0]                 tile_rx_valid, tile_rx_ready;
+  logic [N_TILES-1:0][DATA_W-1:0]     tile_rx_data;
+  logic [N_TILES-1:0]                 fsync_req_vec, fsync_ack_vec;
+  logic [N_TILES-1:0][31:0]           tile_tcdm_conflicts;
+  logic [N_TILES-1:0][31:0]           perf_tile_rx_beats;
+
+  // Cfg-Driven Asymmetric Multi-Plane FlooNoC
+  apex_noc_pod_gen #(
+    .DATA_W ( DATA_W   ),
+    .MESH_X ( POD_COLS ),
+    .MESH_Y ( POD_ROWS )
+  ) u_pod_noc (
+    .clk_i                  ( clk_i                  ),
+    .rst_ni                 ( rst_ni                 ),
+    .wgt_inj_valid_i        ( wgt_inj_valid_i        ),
+    .wgt_inj_ready_o        ( wgt_inj_ready_o        ),
+    .wgt_inj_data_i         ( wgt_inj_data_i         ),
+    .wgt_inj_bcast_i        ( wgt_inj_bcast_i        ),
+    .wgt_inj_dst_x_i        ( wgt_inj_dst_x_i        ),
+    .wgt_inj_dst_y_i        ( wgt_inj_dst_y_i        ),
+    .wgt_inj_mask_x_i       ( 2'b01                  ),
+    .wgt_inj_mask_y_i       ( 2'b01                  ),
+    .wgt_tile_rx_valid_o    ( wgt_rx_valid           ),
+    .wgt_tile_rx_ready_i    ( wgt_rx_ready           ),
+    .wgt_tile_rx_data_o     ( wgt_rx_data            ),
+    .act_inj_valid_i        ( act_inj_valid_i        ),
+    .act_inj_ready_o        ( act_inj_ready_o        ),
+    .act_inj_data_i         ( act_inj_data_i         ),
+    .act_inj_bcast_i        ( act_inj_bcast_i        ),
+    .act_inj_dst_x_i        ( act_inj_dst_x_i        ),
+    .act_inj_dst_y_i        ( act_inj_dst_y_i        ),
+    .act_inj_mask_x_i       ( 2'b01                  ),
+    .act_inj_mask_y_i       ( 2'b01                  ),
+    .act_tile_rx_valid_o    ( act_rx_valid           ),
+    .act_tile_rx_ready_i    ( act_rx_ready           ),
+    .act_tile_rx_data_o     ( act_rx_data            ),
+    .perf_wgt_inj_beats_o   ( perf_wgt_inj_beats_o   ),
+    .perf_act_bcast_flits_o ( perf_act_bcast_flits_o ),
+    .perf_wgt_ucast_flits_o ( perf_wgt_ucast_flits_o ),
+    .perf_tile_rx_beats_o   ( perf_tile_rx_beats     )
+  );
+
+  // Merge Weight / Act planes per tile (priority: Act/Collective multicast plane)
+  for (genvar t = 0; t < N_TILES; t++) begin : gen_plane_arb
+    assign tile_rx_valid[t] = act_rx_valid[t] ? 1'b1 : wgt_rx_valid[t];
+    assign tile_rx_data[t]  = act_rx_valid[t] ? act_rx_data[t] : wgt_rx_data[t];
+    assign act_rx_ready[t]  = act_rx_valid[t] ? tile_rx_ready[t] : 1'b0;
+    assign wgt_rx_ready[t]  = act_rx_valid[t] ? 1'b0 : tile_rx_ready[t];
+  end
+
+  // Real Upstream FractalSync 2x2 Hardware Barrier Tree
+  apex_fractal_sync_tree #(
+    .N_TILES ( N_TILES )
+  ) u_pod_fsync (
+    .clk_i              ( clk_i             ),
+    .rst_ni             ( rst_ni            ),
+    .tile_mask_i        ( {{N_TILES{{1'b1}}}} ),
+    .fsync_req_i        ( fsync_req_vec     ),
+    .fsync_ack_o        ( fsync_ack_vec     ),
+    .all_arrived_o      ( pod_fsync_pulse_o ),
+    .perf_barrier_cnt_o ( pod_fsync_count_o )
+  );
+
+  // Instantiate POD_ROWS x POD_COLS Real APEX Tiles
+  for (genvar r = 0; r < POD_ROWS; r++) begin : gen_row
+    for (genvar c = 0; c < POD_COLS; c++) begin : gen_col
+      localparam int unsigned TID   = r * POD_COLS + c;
+      localparam int unsigned GTID  = POD_ID * N_TILES + TID;
+      localparam logic [7:0]  TID_8 = GTID[7:0];
+
+      apex_magia_tile_wrapper u_apex_tile (
+        .clk_i                      ( clk_i                    ),
+        .rst_ni                     ( rst_ni                   ),
+        .boot_addr_i                ( boot_addr_i              ),
+        .tile_id_i                  ( TID_8                    ),
+        .floo_narrow_instr_req_o    ( tile_instr_req_o[TID]    ),
+        .floo_narrow_instr_gnt_i    ( tile_instr_gnt_i[TID]    ),
+        .floo_narrow_instr_rvalid_i ( tile_instr_rvalid_i[TID] ),
+        .floo_narrow_instr_addr_o   ( tile_instr_addr_o[TID]   ),
+        .floo_narrow_instr_rdata_i  ( tile_instr_rdata_i[TID]  ),
+        .l2_rodata_addr_o           ( tile_rodata_addr_o[TID]  ),
+        .l2_rodata_rdata_i          ( tile_rodata_rdata_i[TID] ),
+        .floo_wide_rx_valid_i       ( tile_rx_valid[TID]       ),
+        .floo_wide_rx_ready_o       ( tile_rx_ready[TID]       ),
+        .floo_wide_rx_data_i        ( tile_rx_data[TID]        ),
+        .fsync_req_o                ( fsync_req_vec[TID]       ),
+        .fsync_ack_i                ( fsync_ack_vec[TID]       ),
+        .fw_done_o                  ( tile_fw_done_o[TID]      ),
+        .fw_status_o                (                          ),
+        .evt_irq_o                  (                          ),
+        .tile_busy_o                (                          ),
+        .perf_tcdm_conflicts_o      ( tile_tcdm_conflicts[TID] ),
+        .prof_phase_o               (                          ),
+        .mmio_wr_pulse_o            (                          ),
+        .bench_res0_o               (                          ),
+        .bench_res1_o               (                          ),
+        .bench_res2_o               (                          ),
+        .bench_res3_o               (                          ),
+        .fu_busy_o                  (                          )
+      );
+    end
+  end
+
+  assign pod_all_done_o = &tile_fw_done_o;
+
+  always_comb begin
+    pod_total_tcdm_conflicts_o = 32'd0;
+    for (int i = 0; i < N_TILES; i++) begin
+      pod_total_tcdm_conflicts_o += tile_tcdm_conflicts[i];
+    end
+  end
+
+endmodule
+"""
+
+
+def emit_system_top_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int,
+                       sys_pod_rows: int, sys_pod_cols: int, sys_dram_typ: str,
+                       sys_dram_bw: int, noc: dict) -> str:
+    n_pods = sys_pod_rows * sys_pod_cols
+    tiles_per_pod = pod_rows * pod_cols
+    total_tiles = n_pods * tiles_per_pod
+    return f"""// =============================================================================
+// AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
+// APEX-LLM v51 Full System Top:
+//   Pods        : {sys_pod_rows}x{sys_pod_cols} = {n_pods} Pods ({total_tiles} Total Tiles)
+//   DRAM Target : {sys_dram_typ} @ {sys_dram_bw} GB/s
+//   NoC         : {noc['topology']} / {noc['arch']} (Pod-Link {noc['pod_link_bits']}b x {noc['planes_per_pod_edge']} planes)
+// =============================================================================
+module apex_system_top_gen
+  import apex_hybrid_cfg_pkg::*;
+#(
+  parameter int unsigned SYS_POD_ROWS  = {sys_pod_rows},
+  parameter int unsigned SYS_POD_COLS  = {sys_pod_cols},
+  parameter int unsigned N_PODS        = SYS_POD_ROWS * SYS_POD_COLS,
+  parameter int unsigned POD_ROWS      = {pod_rows},
+  parameter int unsigned POD_COLS      = {pod_cols},
+  parameter int unsigned TILES_PER_POD = POD_ROWS * POD_COLS,
+  parameter int unsigned DATA_W        = {noc['wide_bits']}
+)(
+  input  logic                                clk_i,
+  input  logic                                rst_ni,
+  input  logic [31:0]                         boot_addr_i,
+
+  // Per-Pod External DRAM / HBM Injection Ports (Weight Plane + Act/Collective Plane)
+  input  logic [N_PODS-1:0]                   pod_wgt_inj_valid_i,
+  output logic [N_PODS-1:0]                   pod_wgt_inj_ready_o,
+  input  logic [N_PODS-1:0][DATA_W-1:0]       pod_wgt_inj_data_i,
+  input  logic [N_PODS-1:0]                   pod_wgt_inj_bcast_i,
+  input  logic [N_PODS-1:0][1:0]              pod_wgt_inj_dst_x_i,
+  input  logic [N_PODS-1:0][1:0]              pod_wgt_inj_dst_y_i,
+
+  input  logic [N_PODS-1:0]                   pod_act_inj_valid_i,
+  output logic [N_PODS-1:0]                   pod_act_inj_ready_o,
+  input  logic [N_PODS-1:0][DATA_W-1:0]       pod_act_inj_data_i,
+  input  logic [N_PODS-1:0]                   pod_act_inj_bcast_i,
+  input  logic [N_PODS-1:0][1:0]              pod_act_inj_dst_x_i,
+  input  logic [N_PODS-1:0][1:0]              pod_act_inj_dst_y_i,
+
+  // System Narrow Instruction / ROData (per Pod x Tile)
+  output logic [N_PODS-1:0][TILES_PER_POD-1:0]        sys_instr_req_o,
+  input  logic [N_PODS-1:0][TILES_PER_POD-1:0]        sys_instr_gnt_i,
+  input  logic [N_PODS-1:0][TILES_PER_POD-1:0]        sys_instr_rvalid_i,
+  output logic [N_PODS-1:0][TILES_PER_POD-1:0][31:0]  sys_instr_addr_o,
+  input  logic [N_PODS-1:0][TILES_PER_POD-1:0][31:0]  sys_instr_rdata_i,
+  output logic [N_PODS-1:0][TILES_PER_POD-1:0][31:0]  sys_rodata_addr_o,
+  input  logic [N_PODS-1:0][TILES_PER_POD-1:0][31:0]  sys_rodata_rdata_i,
+
+  // Global System Status & Aggregated Telemetry
+  output logic [N_PODS-1:0]                   pod_all_done_o,
+  output logic                                sys_all_done_o,
+  output logic                                sys_fsync_all_o,
+  output logic [31:0]                         sys_total_tcdm_conflicts_o,
+  output logic [31:0]                         sys_total_wgt_beats_o,
+  output logic [31:0]                         sys_total_act_bcast_o
+);
+
+  logic [N_PODS-1:0]        pod_fsync_pulse;
+  logic [N_PODS-1:0][31:0]  pod_conflicts;
+  logic [N_PODS-1:0][31:0]  pod_wgt_beats;
+  logic [N_PODS-1:0][31:0]  pod_act_bcast;
+
+  for (genvar p = 0; p < N_PODS; p++) begin : gen_pod
+    apex_pod_top_gen #(
+      .POD_ID   ( p        ),
+      .POD_ROWS ( POD_ROWS ),
+      .POD_COLS ( POD_COLS ),
+      .DATA_W   ( DATA_W   )
+    ) u_pod (
+      .clk_i                      ( clk_i                   ),
+      .rst_ni                     ( rst_ni                  ),
+      .boot_addr_i                ( boot_addr_i             ),
+      .tile_instr_req_o           ( sys_instr_req_o[p]      ),
+      .tile_instr_gnt_i           ( sys_instr_gnt_i[p]      ),
+      .tile_instr_rvalid_i        ( sys_instr_rvalid_i[p]   ),
+      .tile_instr_addr_o          ( sys_instr_addr_o[p]     ),
+      .tile_instr_rdata_i         ( sys_instr_rdata_i[p]    ),
+      .tile_rodata_addr_o         ( sys_rodata_addr_o[p]    ),
+      .tile_rodata_rdata_i        ( sys_rodata_rdata_i[p]   ),
+      .wgt_inj_valid_i            ( pod_wgt_inj_valid_i[p]  ),
+      .wgt_inj_ready_o            ( pod_wgt_inj_ready_o[p]  ),
+      .wgt_inj_data_i             ( pod_wgt_inj_data_i[p]   ),
+      .wgt_inj_bcast_i            ( pod_wgt_inj_bcast_i[p]  ),
+      .wgt_inj_dst_x_i            ( pod_wgt_inj_dst_x_i[p]  ),
+      .wgt_inj_dst_y_i            ( pod_wgt_inj_dst_y_i[p]  ),
+      .act_inj_valid_i            ( pod_act_inj_valid_i[p]  ),
+      .act_inj_ready_o            ( pod_act_inj_ready_o[p]  ),
+      .act_inj_data_i             ( pod_act_inj_data_i[p]   ),
+      .act_inj_bcast_i            ( pod_act_inj_bcast_i[p]  ),
+      .act_inj_dst_x_i            ( pod_act_inj_dst_x_i[p]  ),
+      .act_inj_dst_y_i            ( pod_act_inj_dst_y_i[p]  ),
+      .tile_fw_done_o             (                         ),
+      .pod_all_done_o             ( pod_all_done_o[p]       ),
+      .pod_fsync_pulse_o          ( pod_fsync_pulse[p]      ),
+      .pod_fsync_count_o          (                         ),
+      .perf_wgt_inj_beats_o       ( pod_wgt_beats[p]        ),
+      .perf_act_bcast_flits_o     ( pod_act_bcast[p]        ),
+      .perf_wgt_ucast_flits_o     (                         ),
+      .pod_total_tcdm_conflicts_o ( pod_conflicts[p]        )
+    );
+  end
+
+  assign sys_all_done_o  = &pod_all_done_o;
+  assign sys_fsync_all_o = &pod_fsync_pulse;
+
+  always_comb begin
+    sys_total_tcdm_conflicts_o = 32'd0;
+    sys_total_wgt_beats_o      = 32'd0;
+    sys_total_act_bcast_o      = 32'd0;
+    for (int p = 0; p < N_PODS; p++) begin
+      sys_total_tcdm_conflicts_o += pod_conflicts[p];
+      sys_total_wgt_beats_o      += pod_wgt_beats[p];
+      sys_total_act_bcast_o      += pod_act_bcast[p];
+    end
+  end
+
+endmodule
+"""
+
+
+def main():
+    cfg_path = sys.argv[1] if len(sys.argv) > 1 else "arch_spec.yaml"
+    cfg = parse_simple_yaml(cfg_path)
+    proj = cfg["project"]
+    mesh = cfg["mesh"]
+    tcdm = cfg["tcdm"]
+    gemm = cfg["gemm"]
+    spatz = cfg["spatz_vpu"]
+    xdma = cfg["xdma"]
+    tile = cfg["tile"]
+    resolve_dpe_and_ports(tcdm, gemm, spatz, xdma, tile)
+
+    pod_cfg = cfg.get("pod", {})
+    sys_cfg = cfg.get("system", {})
+    noc_cfg = cfg.get("noc", {})
+    up_cfg = cfg.get("upstream_ips", {})
+
+    pod_rows = int(pod_cfg.get("rows", mesh.get("rows", 2)))
+    pod_cols = int(pod_cfg.get("cols", mesh.get("cols", 2)))
+    sys_pod_rows = int(sys_cfg.get("pod_rows", 1))
+    sys_pod_cols = int(sys_cfg.get("pod_cols", 1))
+    sys_dram_typ = str(sys_cfg.get("dram_type", "LPDDR5X_LP6"))
+    sys_dram_bw = int(sys_cfg.get("dram_bw_gbs", int(pod_cfg.get("pod_bw_gbs", 256)) * sys_pod_rows * sys_pod_cols))
+
+    noc = {
+        "topology": str(noc_cfg.get("topology", "2D_MESH_HIER")).upper(),
+        "arch": str(noc_cfg.get("arch", "ASYMMETRIC_DUAL_PLANE")).upper(),
+        "wide_bits": int(noc_cfg.get("wide_bits", mesh.get("floonoc_wide_bits", 512))),
+        "narrow_bits": int(noc_cfg.get("narrow_bits", mesh.get("floonoc_narrow_bits", 32))),
+        "wgt_plane_multicast": bool(noc_cfg.get("wgt_plane_multicast", False)),
+        "act_plane_multicast": bool(noc_cfg.get("act_plane_multicast", True)),
+        "pod_link_bits": int(noc_cfg.get("pod_link_bits", noc_cfg.get("wide_bits", 512))),
+        "planes_per_pod_edge": int(noc_cfg.get("planes_per_pod_edge", 2)),
+        "virtual_channels": int(noc_cfg.get("virtual_channels", 2)),
+    }
+
+    assert pod_rows >= 1 and pod_cols >= 1, "Invalid pod dimensions"
+    assert sys_pod_rows >= 1 and sys_pod_cols >= 1, "Invalid system pod dimensions"
+    assert noc["topology"] in ("2D_MESH_FLAT", "2D_MESH_HIER"), f"Unsupported noc.topology: {noc['topology']}"
+    assert noc["arch"] in ("SINGLE_PLANE", "ASYMMETRIC_DUAL_PLANE"), f"Unsupported noc.arch: {noc['arch']}"
+
+    os.makedirs("rtl/generated", exist_ok=True)
+    os.makedirs("build", exist_ok=True)
+
+    pathlib.Path("rtl/generated/apex_noc_pod_gen.sv").write_text(
+        emit_noc_pod_sv(cfg_path, proj, pod_rows, pod_cols, noc), encoding="utf-8"
+    )
+    pathlib.Path("rtl/generated/apex_pod_top_gen.sv").write_text(
+        emit_pod_top_sv(cfg_path, proj, pod_rows, pod_cols, noc), encoding="utf-8"
+    )
+    pathlib.Path("rtl/generated/apex_system_top_gen.sv").write_text(
+        emit_system_top_sv(cfg_path, proj, pod_rows, pod_cols, sys_pod_rows, sys_pod_cols, sys_dram_typ, sys_dram_bw, noc),
+        encoding="utf-8",
+    )
+
+    # Build Upstream IP Manifest
+    manifest = []
+    for key, repo, role, patterns, bind_file in UPSTREAM_IP_CATALOG:
+        enabled = bool(up_cfg.get(key, True))
+        found = []
+        for pat in patterns:
+            found.extend(sorted(glob.glob(pat)))
+        manifest.append({
+            "key": key,
+            "repo": repo,
+            "role": role,
+            "enabled": enabled,
+            "present_on_disk": len(found) > 0,
+            "resolved_path": found[0] if found else None,
+            "rtl_binding": bind_file,
+        })
+    pathlib.Path("build/apex_upstream_manifest.json").write_text(
+        json.dumps({"cfg": cfg_path, "project": proj["name"], "upstream_ips": manifest}, indent=2),
+        encoding="utf-8",
+    )
+
+    # Compute System Summary
+    dpe_macs = int(gemm.get("dpe_blocks", 16)) * int(gemm.get("dpe_in_row", 4)) * int(gemm.get("dpe_dp_len", 32)) * int(gemm.get("dpe_out_col", 8))
+    tile_tops = (dpe_macs * 2 * int(proj["target_freq_mhz"])) / 1e6
+    n_pods = sys_pod_rows * sys_pod_cols
+    tiles_per_pod = pod_rows * pod_cols
+    total_tiles = n_pods * tiles_per_pod
+    total_tops = tile_tops * total_tiles
+    total_l1_mb = (total_tiles * int(tcdm["total_kb"])) / 1024.0
+    summary = {
+        "cfg": cfg_path,
+        "project": proj["name"],
+        "version": proj["version"],
+        "freq_mhz": int(proj["target_freq_mhz"]),
+        "tile_tops": round(tile_tops, 2),
+        "pod_dims": f"{pod_rows}x{pod_cols}",
+        "pod_tops": round(tile_tops * tiles_per_pod, 2),
+        "system_pod_dims": f"{sys_pod_rows}x{sys_pod_cols}",
+        "total_pods": n_pods,
+        "total_tiles": total_tiles,
+        "total_tops": round(total_tops, 2),
+        "total_l1_mb": round(total_l1_mb, 2),
+        "dram_type": sys_dram_typ,
+        "dram_bw_gbs": sys_dram_bw,
+        "noc": noc,
+        "generated_rtl": [
+            "rtl/generated/apex_hybrid_cfg_pkg.sv",
+            "rtl/generated/apex_noc_pod_gen.sv",
+            "rtl/generated/apex_pod_top_gen.sv",
+            "rtl/generated/apex_system_top_gen.sv",
+        ],
+    }
+    pathlib.Path("build/apex_system_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    # Emit unified system flist
+    sys_flist = [
+        "// AUTO-GENERATED SSOT System RTL Filelist",
+        "rtl/generated/apex_hybrid_cfg_pkg.sv",
+        "rtl/mesh/apex_floo_noc_2x2_wide.sv",
+        "rtl/mesh/apex_fractal_sync_tree.sv",
+        "rtl/generated/apex_noc_pod_gen.sv",
+        "rtl/generated/apex_pod_top_gen.sv",
+        "rtl/generated/apex_system_top_gen.sv",
+    ]
+    pathlib.Path("build/apex_system_rtl.flist").write_text("\n".join(sys_flist) + "\n", encoding="utf-8")
+
+    present_cnt = sum(1 for m in manifest if m["present_on_disk"])
+    print(f"[SSOT-SYS] {cfg_path} -> {sys_pod_rows}x{sys_pod_cols} Pods ({total_tiles} Tiles, {total_tops:.2f} TOPS, {total_l1_mb:.1f} MB L1, {sys_dram_typ} {sys_dram_bw} GB/s)")
+    print(f"           NoC      : {noc['topology']} / {noc['arch']} (W={noc['wide_bits']}b, WgtMC={int(noc['wgt_plane_multicast'])}, ActMC={int(noc['act_plane_multicast'])})")
+    print(f"           Upstream : {present_cnt}/{len(manifest)} IPs verified on disk -> build/apex_upstream_manifest.json")
+    print(f"           RTL Gen  : apex_noc_pod_gen.sv, apex_pod_top_gen.sv, apex_system_top_gen.sv")
+
+
+if __name__ == "__main__":
+    main()

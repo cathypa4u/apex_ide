@@ -1,0 +1,33 @@
+{
+  "cfg": "arch_spec.yaml",
+  "project": "apex_tile_32tops_dpe_16x4x32x8",
+  "version": "51.0.0",
+  "freq_mhz": 1000,
+  "tile_tops": 32.77,
+  "pod_dims": "2x2",
+  "pod_tops": 131.07,
+  "system_pod_dims": "1x1",
+  "total_pods": 1,
+  "total_tiles": 4,
+  "total_tops": 131.07,
+  "total_l1_mb": 4.0,
+  "dram_type": "LPDDR5X_LP6",
+  "dram_bw_gbs": 256,
+  "noc": {
+    "topology": "2D_MESH_HIER",
+    "arch": "ASYMMETRIC_DUAL_PLANE",
+    "wide_bits": 512,
+    "narrow_bits": 32,
+    "wgt_plane_multicast": false,
+    "act_plane_multicast": true,
+    "pod_link_bits": 512,
+    "planes_per_pod_edge": 2,
+    "virtual_channels": 2
+  },
+  "generated_rtl": [
+    "rtl/generated/apex_hybrid_cfg_pkg.sv",
+    "rtl/generated/apex_noc_pod_gen.sv",
+    "rtl/generated/apex_pod_top_gen.sv",
+    "rtl/generated/apex_system_top_gen.sv"
+  ]
+}

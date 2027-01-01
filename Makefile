@@ -51,7 +51,7 @@ TILE_RTL := \
 	rtl/apex_hybrid_tile_upstream_top.sv \
 	rtl/wrappers/apex_magia_tile_wrapper.sv
 
-.PHONY: all gen-cfg gen-lut gen-tile-rtl ci ci-upstream sw-build sw-full-layer sw-rvv-cc-mixed sw-rvv-cc-e2e sw-ventaglio-bench synth-ventaglio-compare mlir-compile sw-mlir-layer onnx-compress-compile sw-onnx-mlir-e2e ensure-upstream onnx-e2e-verify kv-mixed-eval sim-kv-comp-v43 sw-kv-mixed-e2e synth-kv-comp-compare sim-base-bridge-v47 sim-event-unit-v48 sim-obi-demux-v48 sw-prod-pic-e2e ci-spatz-upstream \
+.PHONY: all gen-cfg gen-lut gen-tile-rtl gen-system gen-system-all verify-ssot bench-1b2b-onnx ci ci-upstream sw-build sw-full-layer sw-rvv-cc-mixed sw-rvv-cc-e2e sw-ventaglio-bench synth-ventaglio-compare mlir-compile sw-mlir-layer onnx-compress-compile sw-onnx-mlir-e2e ensure-upstream onnx-e2e-verify kv-mixed-eval sim-kv-comp-v43 sw-kv-mixed-e2e synth-kv-comp-compare sim-base-bridge-v47 sim-event-unit-v48 sim-obi-demux-v48 sw-prod-pic-e2e ci-spatz-upstream \
         sim-cmd-v38 sim-rvv-cc-v39 sim-gemm-dpe sim-bypass-packer sim-rvv-cc-adapter sim-xdma-axi4 \
         sim-mesh-4tile-sw profile-full-layer test-mmio-unit test-cmd-gvsoc synth-cmd-v38 synth-rvv-cc-v39 \
         synth-gemm-dpe validate-cfg-all clean clean-preserve-deps \
@@ -60,7 +60,7 @@ TILE_RTL := \
 
 all: ci-upstream
 
-# 1. SSOT Generation (Headers + Compiler JSON + Tile RTL Template + LUTs)
+# 1. SSOT Generation (Headers + Compiler JSON + Tile/Pod/System/NoC RTL + LUTs)
 gen-cfg:
 	python3 scripts/gen_arch_headers.py $(CFG)
 
@@ -70,12 +70,29 @@ gen-tile-rtl: gen-cfg
 gen-lut:
 	python3 scripts/gen_lut_tables.py
 
+gen-system: gen-tile-rtl gen-lut
+	python3 scripts/gen_system_rtl.py $(CFG)
+
+gen-system-all:
+	@for c in configs/system_1pod_lp6_256g.yaml configs/system_2pod_hbm_512g.yaml configs/system_4pod_hbm_1024g.yaml; do \
+		python3 scripts/gen_arch_headers.py $$c && python3 scripts/gen_system_rtl.py $$c; \
+	done
+	python3 scripts/gen_arch_headers.py $(CFG)
+	python3 scripts/gen_system_rtl.py $(CFG)
+
+verify-ssot: validate-cfg-all gen-system-all
+	python3 scripts/verify_upstream_bindings.py
+
+bench-1b2b-onnx: gen-cfg
+	python3 compiler/bench_1b2b_onnx_bf16_verify.py --model llama_3_2_1b
+
 validate-cfg-all:
-	@for c in arch_spec.yaml configs/tile_16tops_dpe_8x4x32x8.yaml configs/tile_32tops_dpe_16x4x32x8.yaml configs/tile_custom_dpe_4x2x32x4.yaml configs/tile_16tops_dpe_ventaglio.yaml configs/tile_16tops_dpe_kv_tier2.yaml; do \
-		python3 scripts/gen_arch_headers.py $$c && python3 scripts/gen_tile_rtl.py $$c rtl/apex_hybrid_tile_top.sv; \
+	@for c in arch_spec.yaml configs/tile_16tops_dpe_8x4x32x8.yaml configs/tile_32tops_dpe_16x4x32x8.yaml configs/tile_custom_dpe_4x2x32x4.yaml configs/tile_16tops_dpe_ventaglio.yaml configs/tile_16tops_dpe_kv_tier2.yaml configs/system_1pod_lp6_256g.yaml configs/system_2pod_hbm_512g.yaml configs/system_4pod_hbm_1024g.yaml; do \
+		python3 scripts/gen_arch_headers.py $$c && python3 scripts/gen_tile_rtl.py $$c rtl/apex_hybrid_tile_top.sv && python3 scripts/gen_system_rtl.py $$c; \
 	done
 	python3 scripts/gen_arch_headers.py $(CFG)
 	python3 scripts/gen_tile_rtl.py $(CFG) rtl/apex_hybrid_tile_top.sv
+	python3 scripts/gen_system_rtl.py $(CFG)
 
 # 2. 1-Tile RTL Co-Simulation (Agile & Upstream Real CV32E40X)
 ci:
@@ -202,7 +219,7 @@ sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 	@if [ ! -f build/cv32e40x_rtl_only.flist ]; then bash scripts/apply_patches.sh; fi
 	python3 scripts/extract_spatz_flist.py
 	$(MAKE) -C sw mesh_4tile
-	DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --cc --exe --build -j 0 --sv \
+	DESIGN_RTL_DIR=third_party/cv32e40x/rtl verilator --cc --exe --hierarchical -j 0 --sv \
 		-Wno-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-COMBDLY -Wno-UNOPTFLAT \
 		-Wno-UNUSED -Wno-TIMESCALEMOD -Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-LATCH \
 		-Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-MODDUP -Wno-LITENDIAN \
@@ -213,6 +230,7 @@ sim-mesh-4tile-sw: ensure-upstream gen-tile-rtl gen-lut
 		--top-module apex_multitile_mesh_top --Mdir obj_dir_mesh_2x2 \
 		$(TILE_RTL) rtl/mesh/apex_floo_noc_2x2_wide.sv rtl/mesh/apex_fractal_sync_tree.sv rtl/mesh/apex_multitile_mesh_top.sv \
 		bench/mesh/tb_multitile_2x2_mesh.cpp
+	DESIGN_RTL_DIR=third_party/cv32e40x/rtl $(MAKE) -C obj_dir_mesh_2x2 -f Vapex_multitile_mesh_top_hier.mk hier_build
 	./obj_dir_mesh_2x2/Vapex_multitile_mesh_top build/fw_4tile_v38_cmd.hex
 
 # 5. Standalone Unit Verification Benches

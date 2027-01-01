@@ -1,11 +1,29 @@
 // AUTO-GENERATED from arch_spec.yaml (apex_tile_32tops_dpe_16x4x32x8 v51.0.0) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
 
-  // System & Mesh
+  // System, Pod & Asymmetric Multi-Plane NoC
   localparam int unsigned APEX_TARGET_FREQ_MHZ       = 1000;
   localparam int unsigned APEX_MESH_ROWS             = 2;
   localparam int unsigned APEX_MESH_COLS             = 2;
   localparam int unsigned APEX_FLOONOC_WIDE_BITS     = 512;
+  localparam int unsigned APEX_POD_ROWS              = 2;
+  localparam int unsigned APEX_POD_COLS              = 2;
+  localparam int unsigned APEX_POD_TILES             = 4;
+  localparam int unsigned APEX_POD_DRAM_CHANNELS     = 1;
+  localparam int unsigned APEX_POD_BW_GBS            = 256;
+  localparam int unsigned APEX_SYS_POD_ROWS          = 1;
+  localparam int unsigned APEX_SYS_POD_COLS          = 1;
+  localparam int unsigned APEX_SYS_PODS              = 1;
+  localparam int unsigned APEX_SYS_TOTAL_TILES       = 4;
+  localparam int unsigned APEX_SYS_DRAM_BW_GBS       = 256;
+  localparam int unsigned APEX_NOC_WIDE_BITS         = 512;
+  localparam int unsigned APEX_NOC_NARROW_BITS       = 32;
+  localparam bit          APEX_NOC_DUAL_PLANE_EN     = 1'b1;
+  localparam bit          APEX_NOC_WGT_MCAST_EN      = 1'b0;
+  localparam bit          APEX_NOC_ACT_MCAST_EN      = 1'b1;
+  localparam int unsigned APEX_NOC_POD_LINK_BITS     = 512;
+  localparam int unsigned APEX_NOC_PLANES_PER_EDGE   = 2;
+  localparam int unsigned APEX_NOC_VCS               = 2;
   localparam bit          APEX_PULP_CLUSTER_EN       = 1'b0;
   localparam bit          APEX_RVV_CC_EN      = 1'b1;
 

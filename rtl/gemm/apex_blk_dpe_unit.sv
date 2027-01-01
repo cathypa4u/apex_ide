@@ -61,6 +61,7 @@ module apex_blk_dpe_unit #(
 );
 
   /* verilator no_inline_module */
+  /* verilator hier_block */
 
   localparam int unsigned N_GRP    = (DP_LEN >= 4) ? 4 : 1;
   localparam int unsigned GRP_LEN  = DP_LEN / N_GRP;

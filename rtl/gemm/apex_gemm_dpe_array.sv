@@ -73,6 +73,8 @@ module apex_gemm_dpe_array #(
   output logic [31:0]                 perf_gated_blk_cyc_o
 );
 
+  /* verilator no_inline_module */
+
   localparam int unsigned PSUM_WORDS = IN_ROW * OUT_COL;
   localparam int unsigned NUM_STAGES = (N_BLK + SYSTOLIC_GRP - 1) / SYSTOLIC_GRP;
 

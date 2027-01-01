@@ -48,6 +48,8 @@ module apex_magia_tile_wrapper
   output logic                          cv32_mmio_wr_pulse_o
 );
 
+  /* verilator no_inline_module */
+
   // Tie FractalSync request to firmware completion barrier pulse
   assign fsync_req_o = fw_done_o;
 

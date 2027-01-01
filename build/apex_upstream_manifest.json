@@ -1,0 +1,96 @@
+{
+  "cfg": "arch_spec.yaml",
+  "project": "apex_tile_32tops_dpe_16x4x32x8",
+  "upstream_ips": [
+    {
+      "key": "cv32e40x",
+      "repo": "openhwgroup/cv32e40x",
+      "role": "Dual Control Core (Main + RVV-CC, CV-X-IF)",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": "third_party/cv32e40x/rtl/cv32e40x_core.sv",
+      "rtl_binding": "rtl/apex_hybrid_tile_upstream_top.sv"
+    },
+    {
+      "key": "spatz_vpu",
+      "repo": "pulp-platform/spatz_vpu",
+      "role": "Mode-A RVV 1.0 VPU (No FP64)",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": "third_party/spatz_vpu/hw/src/spatz.sv",
+      "rtl_binding": "rtl/wrappers/apex_rvv_cc_wrapper.sv"
+    },
+    {
+      "key": "cvfpu",
+      "repo": "pulp-platform/cvfpu (fpnew)",
+      "role": "IEEE-754 / BF16 / FP16 FPU Backend for Spatz",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/fpnew-dedd5ff46b0a69c6/src/fpnew_top.sv",
+      "rtl_binding": "rtl/wrappers/apex_rvv_cc_wrapper.sv"
+    },
+    {
+      "key": "common_cells",
+      "repo": "pulp-platform/common_cells",
+      "role": "RTL Primitives (FIFOs, Arbiters, Regs)",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/common_cells-73c3801f720892e4/include/common_cells/registers.svh",
+      "rtl_binding": "build/spatz_vpu_rtl.flist"
+    },
+    {
+      "key": "obi",
+      "repo": "pulp-platform/obi",
+      "role": "OBI 1.2 Interconnect & Demux",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/obi-b497fb70dbfc25d0/src/obi_demux.sv",
+      "rtl_binding": "rtl/ctrl/apex_obi_demux.sv"
+    },
+    {
+      "key": "axi",
+      "repo": "pulp-platform/axi",
+      "role": "AXI4 Wide Burst Master/Slave Protocol",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/axi-a23549b41ca31d23/Bender.yml",
+      "rtl_binding": "rtl/apex_xdma_reshuffler_shell.sv"
+    },
+    {
+      "key": "floo_noc",
+      "repo": "FondazioneChipsIT/FlooNoC",
+      "role": "Asymmetric Multi-Plane Wide Mesh NoC (floo_router)",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/floo_noc-b98f2176dc4d791a/hw/floo_router.sv",
+      "rtl_binding": "rtl/generated/apex_noc_pod_gen.sv"
+    },
+    {
+      "key": "event_unit_flex",
+      "repo": "pulp-platform/event_unit_flex",
+      "role": "Hardware Event Unit (IRQ, WFE, Barriers)",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/event_unit_flex-5a10015d65a85616/rtl/event_unit_top.sv",
+      "rtl_binding": "rtl/ctrl/apex_event_unit.sv"
+    },
+    {
+      "key": "fractal_sync",
+      "repo": "VictorIsachi/fractal_sync",
+      "role": "O(log N) Hardware FractalSync Barrier Tree",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": ".bender/git/checkouts/fractal_sync-66907f3e95de8363/hw/trees/fractal_sync_2x2.sv",
+      "rtl_binding": "rtl/mesh/apex_fractal_sync_tree.sv"
+    },
+    {
+      "key": "snax_cluster",
+      "repo": "KULeuven-MICAS/snax_cluster",
+      "role": "SNAX Shadow-CSR & Streamer Reference Architecture",
+      "enabled": true,
+      "present_on_disk": true,
+      "resolved_path": "third_party/snax_cluster/Bender.yml",
+      "rtl_binding": "rtl/gemm/apex_gemm_dpe_tile_wrapper.sv"
+    }
+  ]
+}
