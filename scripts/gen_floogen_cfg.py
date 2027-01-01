@@ -60,7 +60,7 @@ def build_floogen_yaml(
     act_mc = bool(noc_cfg.get("act_plane_multicast", True)) if force_collective is None else bool(force_collective)
     en_red = act_mc
     en_bar = act_mc
-    dram_ch = max(1, int(pod_cfg.get("dram_channels", 1)) * n_pods)
+    dram_ch = max(1, int(sys_cfg.get("dram_channels", int(pod_cfg.get("dram_channels", 1)) * n_pods)))
     dram_type = str(sys_cfg.get("dram_type", "LPDDR5X_LP6"))
     link_type = str(sys_cfg.get("pod_link_type", "ON_DIE_FLOONOC"))
     host_cpu = str(sys_cfg.get("host_cpu", "CV64A6")).upper()

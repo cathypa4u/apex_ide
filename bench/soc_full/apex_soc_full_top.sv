@@ -162,11 +162,11 @@ module apex_soc_full_top
     for (int y = 0; y < 2; y++) begin
       for (int x = 0; x < 2; x++) begin
         int idx = y * 2 + x;
-        int ch  = (idx + int'(tile_sent_q[idx][1:0])) & 3;
+        int ch  = (idx + int'(tile_sent_q[idx][5:4])) & 3;
         w_in_req[y][x].ar_valid = tile_busy_q[idx] && (tile_sent_q[idx] < cfg_tx_beats);
-        w_in_req[y][x].ar.addr  = 48'h0000_8000_0000 + (48'(ch) << 28) + (48'(idx) << 16) + (48'(tile_sent_q[idx]) << 6);
-        w_in_req[y][x].ar.id    = tile_sent_q[idx][4:0];
-        w_in_req[y][x].ar.len   = 8'd0;
+        w_in_req[y][x].ar.addr  = 48'h0000_8000_0000 + (48'(ch) << 28) + (48'(idx) << 18) + (48'(tile_sent_q[idx]) << 6);
+        w_in_req[y][x].ar.id    = tile_sent_q[idx][8:4];
+        w_in_req[y][x].ar.len   = (cfg_tx_beats >= 16'd16) ? 8'd15 : 8'd0;
         w_in_req[y][x].ar.size  = 3'd6;   // 64B (512b)
         w_in_req[y][x].ar.burst = 2'b01;  // INCR
         w_in_req[y][x].r_ready  = 1'b1;
@@ -230,7 +230,7 @@ module apex_soc_full_top
             tile_accum_q[idx] <= 32'd0;
           end else if (tile_busy_q[idx]) begin
             if (w_in_req[y][x].ar_valid && w_in_rsp[y][x].ar_ready) begin
-              tile_sent_q[idx] <= tile_sent_q[idx] + 16'd1;
+              tile_sent_q[idx] <= tile_sent_q[idx] + ((cfg_tx_beats >= 16'd16) ? 16'd16 : 16'd1);
             end
             if (w_in_rsp[y][x].r_valid && w_in_req[y][x].r_ready) begin
               tile_recv_q[idx]  <= tile_recv_q[idx] + 16'd1;

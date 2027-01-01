@@ -14,10 +14,18 @@ struct RspBeat {
     uint64_t addr;
     uint32_t tag;
     uint8_t  id;
+    uint8_t  last;
 };
 
-static std::deque<RspBeat> g_dram_rsp_q[4];
-static std::deque<uint8_t> g_id_fifo[4];
+struct PendingReq {
+    uint64_t addr;
+    uint8_t  id;
+    uint8_t  last;
+};
+
+static std::deque<RspBeat>    g_dram_rsp_q[4];
+static std::deque<PendingReq> g_pending_tx_q[4];
+static std::deque<std::pair<uint8_t, uint8_t>> g_id_fifo[4]; // (id, last)
 static uint32_t g_dram_reads_done[4] = {0, 0, 0, 0};
 static int g_dram_ticks_per_soc_cyc = 1;
 
@@ -42,6 +50,17 @@ static void tick(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem) {
     top->clk_i = 1; top->eval();
     if (mem) {
         for (int k = 0; k < g_dram_ticks_per_soc_cyc; k++) {
+            // Drain expanded AXI4 burst beats into DRAMsim3 as fast as queue accepts
+            for (int c = 0; c < 4; c++) {
+                while (!g_pending_tx_q[c].empty()) {
+                    const auto& req = g_pending_tx_q[c].front();
+                    if (!mem->WillAcceptTransaction(req.addr, false)) break;
+                    bool ok = mem->AddTransaction(req.addr, false);
+                    if (!ok) break;
+                    g_id_fifo[c].push_back({req.id, req.last});
+                    g_pending_tx_q[c].pop_front();
+                }
+            }
             mem->ClockTick();
         }
     }
@@ -103,10 +122,14 @@ int main(int argc, char** argv) {
     // Route DRAMsim3 completion callback to matching channel queue via address aperture [31:28]
     auto read_cb = [](uint64_t addr) {
         uint32_t ch = static_cast<uint32_t>((addr >> 28) & 0x3ULL);
-        uint8_t id = g_id_fifo[ch].empty() ? 0 : g_id_fifo[ch].front();
-        if (!g_id_fifo[ch].empty()) g_id_fifo[ch].pop_front();
+        uint8_t id = 0, last = 1;
+        if (!g_id_fifo[ch].empty()) {
+            id   = g_id_fifo[ch].front().first;
+            last = g_id_fifo[ch].front().second;
+            g_id_fifo[ch].pop_front();
+        }
         uint32_t tag = static_cast<uint32_t>((addr >> 6) ^ 0xA5A50000ULL);
-        g_dram_rsp_q[ch].push_back({addr, tag, id});
+        g_dram_rsp_q[ch].push_back({addr, tag, id, last});
         g_dram_reads_done[ch]++;
     };
     auto write_cb = [](uint64_t) {};
@@ -139,6 +162,7 @@ int main(int argc, char** argv) {
     uint64_t active_cyc = 0;
     uint64_t bubble_cyc = 0;
     const uint64_t MAX_CYC = 20000;
+    const size_t   MAX_PENDING_PER_CH = 128;
 
     while (cyc < MAX_CYC) {
         uint8_t  ar_ready_mask = 0;
@@ -147,12 +171,11 @@ int main(int argc, char** argv) {
         uint16_t r_id_mask     = 0;
 
         for (int c = 0; c < 4; c++) {
-            uint64_t addr = get_dram_addr(top, c);
-            if (mem->WillAcceptTransaction(addr, false)) ar_ready_mask |= (1u << c);
+            if (g_pending_tx_q[c].size() < MAX_PENDING_PER_CH) ar_ready_mask |= (1u << c);
             if (!g_dram_rsp_q[c].empty()) {
                 const RspBeat& b = g_dram_rsp_q[c].front();
                 r_valid_mask |= (1u << c);
-                r_last_mask  |= (1u << c);
+                if (b.last) r_last_mask |= (1u << c);
                 r_id_mask    |= (static_cast<uint16_t>(b.id & 0xF) << (c * 4));
                 for (int w = 0; w < 16; w++) top->dram_r_data_i[c * 16 + w] = b.tag + w;
             }
@@ -171,13 +194,9 @@ int main(int argc, char** argv) {
             if (ar_fire) {
                 uint64_t addr = get_dram_addr(top, c);
                 uint8_t  id4  = static_cast<uint8_t>((top->dram_ar_id_o >> (c * 4)) & 0xF);
-                bool ok = mem->AddTransaction(addr, false);
-                if (!ok) {
-                    // Track dropped-accept count honestly instead of aborting
-                    std::fprintf(stderr, "[WARN] ch=%d AddTransaction rejected at cyc=%llu addr=0x%llx\n",
-                                 c, static_cast<unsigned long long>(cyc), static_cast<unsigned long long>(addr));
-                } else {
-                    g_id_fifo[c].push_back(id4);
+                uint8_t  len  = static_cast<uint8_t>((top->dram_ar_len_o >> (c * 8)) & 0xFF);
+                for (uint32_t b = 0; b <= len; b++) {
+                    g_pending_tx_q[c].push_back({addr + static_cast<uint64_t>(b) * 64ULL, id4, static_cast<uint8_t>((b == len) ? 1 : 0)});
                 }
             }
             if (r_fire) {
