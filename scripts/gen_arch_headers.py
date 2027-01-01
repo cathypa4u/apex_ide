@@ -323,6 +323,10 @@ def main():
     pod_dram_ch  = int(pod_cfg.get("dram_channels", 1))
     pod_bw_gbs   = int(pod_cfg.get("pod_bw_gbs", 256))
     pod_sync_str = str(pod_cfg.get("sync_tree", "fractal_sync_2x2"))
+    pod_sched    = str(pod_cfg.get("scheduler", "HW_POD_SEQUENCER")).upper()
+    pod_seq_en   = 1 if pod_sched == "HW_POD_SEQUENCER" else 0
+    pod_coll_en  = 1 if pod_cfg.get("collective_offload_enable", True) else 0
+    pod_xdma_mc  = 1 if pod_cfg.get("xdma_mcast_enable", True) else 0
 
     sys_pod_rows = int(sys_cfg.get("pod_rows", 1))
     sys_pod_cols = int(sys_cfg.get("pod_cols", 1))
@@ -330,6 +334,11 @@ def main():
     sys_tiles    = sys_pods * pod_tiles
     sys_dram_typ = str(sys_cfg.get("dram_type", "LPDDR5X_LP6"))
     sys_dram_bw  = int(sys_cfg.get("dram_bw_gbs", pod_bw_gbs * sys_pods))
+    sys_host_cpu = str(sys_cfg.get("host_cpu", "CV64A6")).upper()
+    sys_link_typ = str(sys_cfg.get("pod_link_type", "ON_DIE_FLOONOC")).upper()
+    sys_d2d_en   = 1 if sys_link_typ == "D2D_UCIE" else 0
+    sys_d2d_lat  = int(sys_cfg.get("d2d_latency_cyc", 12))
+    sys_d2d_bw   = int(sys_cfg.get("d2d_bw_gbs", 256))
 
     noc_topo_str = str(noc_cfg.get("topology", "2D_MESH_HIER")).upper()
     noc_arch_str = str(noc_cfg.get("arch", "ASYMMETRIC_DUAL_PLANE")).upper()
@@ -355,11 +364,17 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_POD_TILES             = {pod_tiles};
   localparam int unsigned APEX_POD_DRAM_CHANNELS     = {pod_dram_ch};
   localparam int unsigned APEX_POD_BW_GBS            = {pod_bw_gbs};
+  localparam bit          APEX_POD_HW_SEQ_EN         = 1'b{pod_seq_en};
+  localparam bit          APEX_POD_COLL_OFFLOAD_EN   = 1'b{pod_coll_en};
+  localparam bit          APEX_POD_XDMA_MCAST_EN     = 1'b{pod_xdma_mc};
   localparam int unsigned APEX_SYS_POD_ROWS          = {sys_pod_rows};
   localparam int unsigned APEX_SYS_POD_COLS          = {sys_pod_cols};
   localparam int unsigned APEX_SYS_PODS              = {sys_pods};
   localparam int unsigned APEX_SYS_TOTAL_TILES       = {sys_tiles};
   localparam int unsigned APEX_SYS_DRAM_BW_GBS       = {sys_dram_bw};
+  localparam bit          APEX_SYS_D2D_UCIE_EN       = 1'b{sys_d2d_en};
+  localparam int unsigned APEX_SYS_D2D_LAT_CYC       = {sys_d2d_lat};
+  localparam int unsigned APEX_SYS_D2D_BW_GBS        = {sys_d2d_bw};
   localparam int unsigned APEX_NOC_WIDE_BITS         = {noc_wide_w};
   localparam int unsigned APEX_NOC_NARROW_BITS       = {noc_narrow_w};
   localparam bit          APEX_NOC_DUAL_PLANE_EN     = 1'b{noc_dual_pl};
@@ -625,11 +640,17 @@ endpackage
 #define APEX_POD_TILES             ({pod_tiles}U)
 #define APEX_POD_DRAM_CHANNELS     ({pod_dram_ch}U)
 #define APEX_POD_BW_GBS            ({pod_bw_gbs}U)
+#define APEX_POD_HW_SEQ_EN         ({pod_seq_en}U)
+#define APEX_POD_COLL_OFFLOAD_EN   ({pod_coll_en}U)
+#define APEX_POD_XDMA_MCAST_EN     ({pod_xdma_mc}U)
 #define APEX_SYS_POD_ROWS          ({sys_pod_rows}U)
 #define APEX_SYS_POD_COLS          ({sys_pod_cols}U)
 #define APEX_SYS_PODS              ({sys_pods}U)
 #define APEX_SYS_TOTAL_TILES       ({sys_tiles}U)
 #define APEX_SYS_DRAM_BW_GBS       ({sys_dram_bw}U)
+#define APEX_SYS_D2D_UCIE_EN       ({sys_d2d_en}U)
+#define APEX_SYS_D2D_LAT_CYC       ({sys_d2d_lat}U)
+#define APEX_SYS_D2D_BW_GBS        ({sys_d2d_bw}U)
 #define APEX_NOC_WIDE_BITS         ({noc_wide_w}U)
 #define APEX_NOC_NARROW_BITS       ({noc_narrow_w}U)
 #define APEX_NOC_DUAL_PLANE_EN     ({noc_dual_pl}U)
@@ -645,11 +666,20 @@ endpackage
 
     os.makedirs("build", exist_ok=True)
     compiler_target = {
-        "schema": "apex_compiler_target_v51",
+        "schema": "apex_compiler_target_v52",
         "project": proj["name"],
         "target_freq_mhz": proj["target_freq_mhz"],
-        "pod": {"rows": pod_rows, "cols": pod_cols, "tiles": pod_tiles, "sync_tree": pod_sync_str, "dram_channels": pod_dram_ch, "pod_bw_gbs": pod_bw_gbs},
-        "system": {"pod_rows": sys_pod_rows, "pod_cols": sys_pod_cols, "num_pods": sys_pods, "total_tiles": sys_tiles, "dram_type": sys_dram_typ, "dram_bw_gbs": sys_dram_bw},
+        "pod": {
+            "rows": pod_rows, "cols": pod_cols, "tiles": pod_tiles, "sync_tree": pod_sync_str,
+            "dram_channels": pod_dram_ch, "pod_bw_gbs": pod_bw_gbs,
+            "scheduler": pod_sched, "collective_offload_enable": bool(pod_coll_en), "xdma_mcast_enable": bool(pod_xdma_mc),
+        },
+        "system": {
+            "pod_rows": sys_pod_rows, "pod_cols": sys_pod_cols, "num_pods": sys_pods,
+            "total_tiles": sys_tiles, "dram_type": sys_dram_typ, "dram_bw_gbs": sys_dram_bw,
+            "host_cpu": sys_host_cpu, "pod_link_type": sys_link_typ,
+            "d2d_latency_cyc": sys_d2d_lat, "d2d_bw_gbs": sys_d2d_bw,
+        },
         "noc": {
             "topology": noc_topo_str, "arch": noc_arch_str, "wide_bits": noc_wide_w, "narrow_bits": noc_narrow_w,
             "dual_plane": bool(noc_dual_pl), "wgt_plane_multicast": bool(noc_wgt_mc), "act_plane_multicast": bool(noc_act_mc),

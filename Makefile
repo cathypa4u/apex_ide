@@ -51,7 +51,7 @@ TILE_RTL := \
 	rtl/apex_hybrid_tile_upstream_top.sv \
 	rtl/wrappers/apex_magia_tile_wrapper.sv
 
-.PHONY: all gen-cfg gen-lut gen-tile-rtl gen-system gen-system-all verify-ssot bench-1b2b-onnx compile-onnx apex-cc-demo ci ci-upstream sw-build sw-full-layer sw-rvv-cc-mixed sw-rvv-cc-e2e sw-ventaglio-bench synth-ventaglio-compare mlir-compile sw-mlir-layer onnx-compress-compile sw-onnx-mlir-e2e ensure-upstream onnx-e2e-verify kv-mixed-eval sim-kv-comp-v43 sw-kv-mixed-e2e synth-kv-comp-compare sim-base-bridge-v47 sim-event-unit-v48 sim-obi-demux-v48 sw-prod-pic-e2e ci-spatz-upstream \
+.PHONY: all gen-cfg gen-lut gen-tile-rtl gen-floogen gen-system gen-system-all verify-ssot bench-1b2b-onnx compile-onnx apex-cc-demo sim-pod-seq sim-dram-timing ci ci-upstream sw-build sw-full-layer sw-rvv-cc-mixed sw-rvv-cc-e2e sw-ventaglio-bench synth-ventaglio-compare mlir-compile sw-mlir-layer onnx-compress-compile sw-onnx-mlir-e2e ensure-upstream onnx-e2e-verify kv-mixed-eval sim-kv-comp-v43 sw-kv-mixed-e2e synth-kv-comp-compare sim-base-bridge-v47 sim-event-unit-v48 sim-obi-demux-v48 sw-prod-pic-e2e ci-spatz-upstream \
         sim-cmd-v38 sim-rvv-cc-v39 sim-gemm-dpe sim-bypass-packer sim-rvv-cc-adapter sim-xdma-axi4 \
         sim-mesh-4tile-sw profile-full-layer test-mmio-unit test-cmd-gvsoc synth-cmd-v38 synth-rvv-cc-v39 \
         synth-gemm-dpe validate-cfg-all clean clean-preserve-deps \
@@ -60,7 +60,7 @@ TILE_RTL := \
 
 all: ci-upstream
 
-# 1. SSOT Generation (Headers + Compiler JSON + Tile/Pod/System/NoC RTL + LUTs)
+# 1. SSOT Generation (Headers + Compiler JSON + Tile/Pod/System/NoC RTL + FlooGen + LUTs)
 gen-cfg:
 	python3 scripts/gen_arch_headers.py $(CFG)
 
@@ -70,14 +70,18 @@ gen-tile-rtl: gen-cfg
 gen-lut:
 	python3 scripts/gen_lut_tables.py
 
-gen-system: gen-tile-rtl gen-lut
+gen-floogen: gen-cfg
+	python3 scripts/gen_floogen_cfg.py $(CFG)
+
+gen-system: gen-tile-rtl gen-lut gen-floogen
 	python3 scripts/gen_system_rtl.py $(CFG)
 
 gen-system-all:
 	@for c in configs/system_1pod_lp6_256g.yaml configs/system_2pod_hbm_512g.yaml configs/system_4pod_hbm_1024g.yaml; do \
-		python3 scripts/gen_arch_headers.py $$c && python3 scripts/gen_system_rtl.py $$c; \
+		python3 scripts/gen_arch_headers.py $$c && python3 scripts/gen_floogen_cfg.py $$c && python3 scripts/gen_system_rtl.py $$c; \
 	done
 	python3 scripts/gen_arch_headers.py $(CFG)
+	python3 scripts/gen_floogen_cfg.py $(CFG)
 	python3 scripts/gen_system_rtl.py $(CFG)
 
 verify-ssot: validate-cfg-all gen-system-all
@@ -96,6 +100,17 @@ apex-cc-demo: gen-cfg
 	./scripts/apex-cc export-sample --kind transformer --out build/samples/llama_gqa_block.onnx
 	./scripts/apex-cc compile build/samples/custom_mlp_3layer.onnx --policy balanced --build-fw --sim-rtl
 	./scripts/apex-cc compile build/samples/llama_gqa_block.onnx --policy balanced --build-fw --sim-rtl
+
+sim-pod-seq:
+	verilator --cc --exe --build -j 0 --sv -Wno-UNUSED -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+		--top-module apex_system_pod_sequencer --Mdir obj_dir_pod_seq \
+		rtl/ctrl/apex_system_pod_sequencer.sv bench/ctrl/tb_system_pod_sequencer.cpp
+	./obj_dir_pod_seq/Vapex_system_pod_sequencer
+
+sim-dram-timing:
+	@mkdir -p build
+	g++ -O2 -std=c++17 bench/mesh/tb_dram_timing_eval.cpp -o build/tb_dram_timing_eval
+	./build/tb_dram_timing_eval
 
 validate-cfg-all:
 	@for c in arch_spec.yaml configs/tile_16tops_dpe_8x4x32x8.yaml configs/tile_32tops_dpe_16x4x32x8.yaml configs/tile_custom_dpe_4x2x32x4.yaml configs/tile_16tops_dpe_ventaglio.yaml configs/tile_16tops_dpe_kv_tier2.yaml configs/system_1pod_lp6_256g.yaml configs/system_2pod_hbm_512g.yaml configs/system_4pod_hbm_1024g.yaml; do \

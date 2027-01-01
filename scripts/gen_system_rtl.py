@@ -451,6 +451,50 @@ module apex_system_top_gen
     );
   end
 
+  // System Top Hardware Pod Sequencer (Host CPU single-kick multi-layer offload)
+  logic [N_PODS-1:0]        seq_pod_start;
+  logic                     seq_coll_start, seq_coll_done;
+  logic [N_PODS-1:0][DATA_W-1:0] coll_out_unused;
+
+  apex_system_pod_sequencer #(
+    .N_PODS      ( N_PODS             ),
+    .D2D_UCIE_EN ( APEX_SYS_D2D_UCIE_EN ),
+    .D2D_LAT_CYC ( APEX_SYS_D2D_LAT_CYC )
+  ) u_sys_pod_seq (
+    .clk_i               ( clk_i           ),
+    .rst_ni              ( rst_ni          ),
+    .cmd_valid_i         ( 1'b0            ),
+    .cmd_ready_o         (                 ),
+    .cmd_pod_mask_i      ( {{N_PODS{{1'b1}}}} ),
+    .cmd_layer_cnt_i     ( 16'd1           ),
+    .cmd_coll_en_i       ( APEX_POD_COLL_OFFLOAD_EN ),
+    .pod_start_o         ( seq_pod_start   ),
+    .pod_done_i          ( pod_all_done_o  ),
+    .coll_start_o        ( seq_coll_start  ),
+    .coll_done_i         ( seq_coll_done   ),
+    .irq_done_o          (                 ),
+    .busy_o              (                 ),
+    .perf_layers_done_o  (                 ),
+    .perf_total_cyc_o    (                 ),
+    .perf_coll_sync_cnt_o(                 ),
+    .dbg_state_o         (                 )
+  );
+
+  // HeMAiA-style xDMA Inline Multicast / AllReduce Collective Offload Unit
+  apex_xdma_collective_unit #(
+    .N_PODS ( N_PODS ),
+    .DATA_W ( DATA_W )
+  ) u_sys_xdma_coll (
+    .clk_i            ( clk_i             ),
+    .rst_ni           ( rst_ni            ),
+    .start_i          ( seq_coll_start    ),
+    .mode_allreduce_i ( 1'b1              ),
+    .pod_in_data_i    ( pod_act_inj_data_i ),
+    .pod_out_data_o   ( coll_out_unused   ),
+    .done_o           ( seq_coll_done     ),
+    .perf_coll_ops_o  (                   )
+  );
+
   assign sys_all_done_o  = &pod_all_done_o;
   assign sys_fsync_all_o = &pod_fsync_pulse;
 

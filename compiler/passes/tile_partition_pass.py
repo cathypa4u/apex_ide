@@ -70,8 +70,10 @@ def run_tile_partition_pass(
             k_sl = _clamp_k_slices(nd.k)
             m_t = min(64, max(16, nd.m))
             n_t = min(128, max(32, nd.n))
+            # Safe 16-beat xDMA chunking avoids hoisting 2x concurrent Bypass #1 producers ahead of 1 consumer
+            dma_beats = 16
             mlir_lines.append(
-                f"    %{w_sym} = apex.xdma_load {{l2_addr = 0x{l2_addr:08X} : i64, beats = 16 : i32, fmt = {fmt_id} : i32}} ()"
+                f"    %{w_sym} = apex.xdma_load {{l2_addr = 0x{l2_addr:08X} : i64, beats = {dma_beats} : i32, fmt = {fmt_id} : i32}} ()"
             )
             mlir_lines.append(
                 f"    %{o_sym} = apex.matmul {{m = {m_t} : i32, n = {n_t} : i32, k_slices = {k_sl} : i32}} (%{last_ssa}, %{w_sym})"

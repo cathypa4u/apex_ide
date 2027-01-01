@@ -131,6 +131,16 @@ make verify-ssot
 
 ---
 
+### 4.4 v52 시스템 통합 검증 (FlooGen / Pod Sequencer / DRAM Timing)
+| 테스트 / 툴 | 결과 | 핵심 지표 |
+| :--- | :---: | :--- |
+| `make verify-ssot` | **PASS** | `11/11` Upstream IP + **FlooGen YAML/Pkg/RDL** + `D2D_UCIE` 프리셋 |
+| `make sim-pod-seq` | **PASS** | 4-Layer / 4-Pod 단일 Host Kick, `4 Collective Syncs`, **`28 cyc`** |
+| `make sim-dram-timing` | **PASS** | Weight Seq: **`LP6 211.0 GB/s (82.4%)`**, **`HBM3E 228.9 GB/s (89.4%)`**<br>KV Stride: `LP6 16.7 GB/s (6.5%)`, `HBM3E 22.5 GB/s (8.8%)` |
+| `apex_rt_sync_wfe()` | **OK** | MAGIA Event-Unit WFE 슬립 대기 지원 (`APEX_RT_USE_WFE=1`) |
+
+---
+
 ## 5. 문서 & 실행 명령
 
 - **아키텍처 상세**: [docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md](docs/ARCHITECTURE_HYBRID_MAGIA_SNAX.md)
@@ -139,7 +149,10 @@ make verify-ssot
 - **레거시 디컴프레서 참고**: [docs/README_DECOMPRESSOR_V3.md](docs/README_DECOMPRESSOR_V3.md)
 
 ```bash
-make verify-ssot                                    # 전체 Tile/Pod/System/NoC SSOT 재생성 + 11/11 Upstream IP 검증
+make verify-ssot                                    # 전체 Tile/Pod/System/NoC/FlooGen SSOT + 11/11 IP 검증
+make gen-floogen CFG=configs/system_4pod_hbm_1024g.yaml # FlooGen YAML / AddrMap Pkg / SystemRDL 생성
+make sim-pod-seq                                    # System Top Hardware Pod Sequencer 검증
+make sim-dram-timing                                # LPDDR5X_LP6 vs HBM3E DRAM 타이밍 효율 분석
 make apex-cc-demo                                   # 바이너리 .onnx 2종 컴파일(내장 BW-Opt) + RV32 FW + RTL 실행
 make compile-onnx ONNX=my_model.onnx POLICY=balanced # 임의의 ONNX 모델 컴파일 & 실행
 make sim-gemm-dpe                                   # Unified 8u×4u DPE 검증

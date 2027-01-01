@@ -1,5 +1,5 @@
 {
-  "schema": "apex_compiler_target_v51",
+  "schema": "apex_compiler_target_v52",
   "project": "apex_tile_32tops_dpe_16x4x32x8",
   "target_freq_mhz": 1000,
   "pod": {
@@ -8,7 +8,10 @@
     "tiles": 4,
     "sync_tree": "fractal_sync_2x2",
     "dram_channels": 1,
-    "pod_bw_gbs": 256
+    "pod_bw_gbs": 256,
+    "scheduler": "HW_POD_SEQUENCER",
+    "collective_offload_enable": true,
+    "xdma_mcast_enable": true
   },
   "system": {
     "pod_rows": 1,
@@ -16,7 +19,11 @@
     "num_pods": 1,
     "total_tiles": 4,
     "dram_type": "LPDDR5X_LP6",
-    "dram_bw_gbs": 256
+    "dram_bw_gbs": 256,
+    "host_cpu": "CV64A6",
+    "pod_link_type": "ON_DIE_FLOONOC",
+    "d2d_latency_cyc": 12,
+    "d2d_bw_gbs": 256
   },
   "noc": {
     "topology": "2D_MESH_HIER",

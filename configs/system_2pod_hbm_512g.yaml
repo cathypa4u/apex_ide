@@ -24,12 +24,19 @@ pod:
   sync_tree: "fractal_sync_2x2"
   dram_channels: 1
   pod_bw_gbs: 256
+  scheduler: "HW_POD_SEQUENCER"     # HW_POD_SEQUENCER | HOST_DRIVEN
+  collective_offload_enable: true   # HeMAiA-style xDMA inline AllReduce / Collective
+  xdma_mcast_enable: true           # HeMAiA-style xDMA inline Multicast
 
 system:
   pod_rows: 1
   pod_cols: 2
   dram_type: "HBM3E_2CH"
   dram_bw_gbs: 512
+  host_cpu: "CV64A6"
+  pod_link_type: "ON_DIE_FLOONOC"
+  d2d_latency_cyc: 12               # Inter-chiplet D2D one-way latency (cycles @ 1 GHz)
+  d2d_bw_gbs: 256                   # Inter-chiplet D2D link BW per edge (GB/s)
 
 noc:
   topology: "2D_MESH_HIER"          # 2D_MESH_FLAT | 2D_MESH_HIER

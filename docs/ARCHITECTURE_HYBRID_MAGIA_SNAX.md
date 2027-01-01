@@ -122,3 +122,20 @@ flowchart LR
 | `Gemma-2-2B` | 2,696,379 cyc | 95.0% | 31.14 T | 2,635,840 c | 782,458 c | **3.37×** | 49.2 / 177.0 | 157.3 / 566.3 |
 
 - **4-Tile Mesh (`fw_4tile_v38_cmd.hex`) 검증 결과:** `1986 cyc`, **`3.94× L2 Inj Beats Saved`**, **`−98.6% MMIO`** (`276 → 4`), `FractalSync Barrier = 1` **PASS**.
+
+---
+
+## 6. v52 시스템 확장 (FlooGen / DRAMSim / HeMAiA / Pod Sequencer)
+
+1. **FlooNoC `FlooGen` 3단계 연동:**
+   - Stage 1: [gen_floogen_cfg.py](../scripts/gen_floogen_cfg.py) — SSOT → `build/apex_noc_floogen.yml`, `floo_apex_noc_pkg.sv`, `floo_addrmap.rdl`.
+   - Stage 2: [apex_floo_axi4_chimney_wrap.sv](../rtl/mesh/apex_floo_axi4_chimney_wrap.sv) — Weight Unicast (`EnMulticast=0`) / Act·Collective Multicast (`EnMulticast=1`) 표준 AXI4 Chimney 브리지.
+   - Stage 3: [apex_dram_timing_sim.h](../bench/mesh/apex_dram_timing_sim.h) (`make sim-dram-timing`) — **LPDDR5X_LP6 `211.0 GB/s (82.4%)`**, **HBM3E `228.9 GB/s (89.4%)`** (Weight Seq) vs `16.7 / 22.5 GB/s` (비연속 2KB KV Stride).
+2. **HeMAiA / SNAX / MAGIA 개선 반영:**
+   - **xDMA 인라인 Collective Offload:** [apex_xdma_collective_unit.sv](../rtl/mesh/apex_xdma_collective_unit.sv) (Multicast / INT32 AllReduce).
+   - **칩렛 D2D 추상화:** `system.pod_link_type: ON_DIE_FLOONOC | D2D_UCIE` (`configs/system_4pod_hbm_1024g.yaml`: `D2D_UCIE`, `12 cyc`, `256 GB/s`).
+   - **MAGIA `WFE` 동기화:** [apex_runtime.h](../sw/sdk/apex_runtime.h) 내 `apex_rt_sync_wfe()` (`APEX_RT_USE_WFE=1`).
+   - **Bypass #1 참고:** `apex_mlir_opt.py`가 단일 FIFO에 2개 이상의 `byp_dst=1` 프로듀서를 선행 호이스팅할 때 Dual-CV32E40X TB의 `u_byp1_fifo`에서 데드락이 발생하므로, 현재 `tile_partition_pass.py`는 안전한 16-beat 청킹을 유지하며 향후 `apex_mlir_opt.py` 내부 직렬화 패스로 이관 예정.
+3. **System Top Host CPU & Hardware Pod Sequencer:**
+   - `system.host_cpu: CV64A6 | CV32E40X | NONE`, `pod.scheduler: HW_POD_SEQUENCER`.
+   - [apex_system_pod_sequencer.sv](../rtl/ctrl/apex_system_pod_sequencer.sv) (`make sim-pod-seq`): **단일 Host Kick으로 4개 Pod × 4 Layer + Collective Sync + D2D Barrier를 `28 cyc`에 완료 (PASS)**.

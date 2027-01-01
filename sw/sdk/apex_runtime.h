@@ -18,19 +18,33 @@
 #define APEX_RT_VPU_BASE    (0x00101000UL)
 #define APEX_RT_XDMA_BASE   (0x00102000UL)
 #define APEX_RT_MBOX_BASE   (0x00103000UL)
+#define APEX_RT_EVT_BASE    (0x00104000UL)
 
 #define APEX_RT_GEMM_WR(off, v) (*(volatile uint32_t*)(APEX_RT_GEMM_BASE + (off)) = (v))
 #define APEX_RT_VPU_WR(off, v)  (*(volatile uint32_t*)(APEX_RT_VPU_BASE  + (off)) = (v))
 #define APEX_RT_XDMA_WR(off, v) (*(volatile uint32_t*)(APEX_RT_XDMA_BASE + (off)) = (v))
 #define APEX_RT_MBOX_WR(off, v) (*(volatile uint32_t*)(APEX_RT_MBOX_BASE + (off)) = (v))
 #define APEX_RT_MBOX_RD(off)    (*(volatile uint32_t*)(APEX_RT_MBOX_BASE + (off)))
+#define APEX_RT_EVT_RD(off)     (*(volatile uint32_t*)(APEX_RT_EVT_BASE  + (off)))
 
 static inline uint32_t apex_rt_cycles(void) {
     return APEX_RT_MBOX_RD(0x0CU);
 }
 
-static inline void apex_rt_sync_all(void) {
+// MAGIA Event-Unit WFE sleep-wait (reduces CV32 dynamic polling power when APEX_RT_USE_WFE=1)
+static inline void apex_rt_sync_wfe(void) {
+#if defined(APEX_RT_USE_WFE) && (APEX_RT_USE_WFE == 1)
+    while (APEX_RT_MBOX_RD(0x08U) != 0U) {
+        volatile uint32_t evt = APEX_RT_EVT_RD(0x00U);  // event_unit_top read-to-sleep trigger
+        (void)evt;
+    }
+#else
     while (APEX_RT_MBOX_RD(0x08U) != 0U) {}
+#endif
+}
+
+static inline void apex_rt_sync_all(void) {
+    apex_rt_sync_wfe();
 }
 
 static inline void apex_rt_init(void) {
