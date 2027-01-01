@@ -8,6 +8,7 @@
 //     configurable inter-chiplet D2D (UCIe) barrier latency.
 //   - Emits a single `irq_done_o` event (for MAGIA WFE / Host IRQ) on completion.
 // =============================================================================
+`timescale 1ns/1ps
 module apex_system_pod_sequencer #(
   parameter int unsigned N_PODS       = 4,
   parameter int unsigned D2D_UCIE_EN  = 0,

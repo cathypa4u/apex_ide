@@ -21,10 +21,10 @@ flowchart LR
 | :--- | :--- | :--- |
 | **ONNX I/O** | `compiler/apex_onnx_pb.py` | Zero-dependency 순수 Python Protobuf `.onnx` 리더/라이터 (`FLOAT/FP16/BF16/INT8/32/64`) |
 | **Pass 1** | `compiler/passes/graph_ir.py` | 연산 정규화, Shape 추론, FLOPs 집계, 패턴 퓨전(`MatMul+Add→Linear`, `Silu+Mul→SwiGLU`) |
-| **Pass 2 (BW Opt)** | `compiler/passes/bw_opt_pass.py` | Outlier ratio + Kurtosis + Role 기반 Mixed-Precision 선택, SoA 스케일 헤더 + 64B 정렬 `weights_packed.bin` & `weights_manifest.json` 생성, Port B(`128 GB/s`) 한계 자동 검증 |
-| **Pass 3** | `compiler/passes/tile_partition_pass.py` | SSOT `build/apex_compiler_target.json` 기반 L1 Ping-Pong 타일링, Pod/NoC 플레인 매핑, `model.mlir` 출력 |
-| **Pass 4** | `compiler/apex_mlir_opt.py` | 4-Pass MLIR 스케줄러, Bypass #1/#2 승격, Barrier 제거 → `model_cmd.h` |
-| **Pass 5 (SDK)** | `sw/sdk/apex_runtime.h` | `apex_rt_init()`, `apex_rt_run_ring()`, `apex_rt_finish()` 기반 RV32IMC `firmware.hex` 빌드 & RTL 시뮬레이션 |
+| **Pass 2 (BW Opt)** | `compiler/passes/bw_opt_pass.py` | **MXFP Group E8M0** + **AWQ Top-1% Salience 보호** + **SmoothQuant(`α=0.5`)** 자동 적용, 실측 **SQNR(dB)/Cosine vs BF16** 기록, 64B 정렬 `weights_packed.bin` & `weights_manifest.json` 생성 |
+| **Pass 3** | `compiler/passes/tile_partition_pass.py` | SSOT `build/apex_compiler_target.json` 기반 L1 Ping-Pong 타일링, Pod/NoC(`U:C/W:N`) + **D2D_UCIE 비용 모델** 반영, `model.mlir` 출력 |
+| **Pass 4** | `compiler/apex_mlir_opt.py` | 4-Pass MLIR 스케줄러, `byp1_in_flight` 직렬화 및 **`act_stat_cyc * 3 // 2` (`24` beat)** Bypass #1/#2 승격, Barrier 제거 → `model_cmd.h` |
+| **Pass 5 (SDK)** | `sw/sdk/apex_runtime.h` | `apex_rt_init()`, `apex_rt_run_ring()`, **`apex_rt_sync_wfe()`** (`0x001030D0` 매핑 수정, `-DAPEX_RT_USE_WFE=1` 검증 완료), `apex_rt_finish()` 기반 RV32IMC `firmware.hex` 빌드 |
 
 ---
 
@@ -43,7 +43,7 @@ make apex-cc-demo
 ```
 
 **생성 산출물 (`build/compiled/<model>/`):**
-- `weights_packed.bin` / `weights_manifest.json` (64B 정렬 L2 오프셋 + SoA E8M0/ZP 헤더 + HW format ID)
+- `weights_packed.bin` / `weights_manifest.json` (64B 정렬 L2 오프셋 + SoA E8M0/ZP 헤더 + `awq_salience_top1pct` + `smoothquant_applied` + `sqnr_db` + `cosine_sim`)
 - `model.mlir` / `model_cmd.h`
 - `app_main.c` / `Makefile` / `firmware.elf` / `firmware.bin` / `firmware.hex`
 - `compile_report.json`
@@ -52,7 +52,9 @@ make apex-cc-demo
 
 ## 3. 실측 검증 결과 (`make apex-cc-demo`, Dual-CV32E40X Verilator RTL)
 
-| 모델 (`.onnx`) | Fused Ops | W-Ratio (`balanced`) | xDMA Out | Naive MLIR | Opt Prefill | Decode `M=4 + W2/W3` |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `custom_mlp_3layer.onnx` | 8 (`Linear` fused) | `2.35×` | `85.3 GB/s` (66.6% Port B) | 358 cyc | **287 cyc (`1.25×`, 80.2% GEMM)** | **182 cyc (`1.97×`)** |
-| `llama_gqa_block.onnx` | 12 (`SwiGLU` fused) | `2.17×` | `85.3 GB/s` (66.6% Port B) | 643 cyc | **627 cyc (`1.03×`, 89.3% GEMM)** | **452 cyc (`1.42×`)** |
+| 모델 (`.onnx`) | Bypass #1/#2 | W-Ratio / SQNR (`balanced`) | Naive MLIR | Opt Prefill | Decode `M=4 + W2/W3` | Conflicts |
+| :--- | :---: | :---: | ---: | ---: | ---: | ---: |
+| `custom_mlp_3layer.onnx` | **3 / 2 ops** | `2.35×` (`85.3 GB/s`) | 238 cyc | **147 cyc (`1.62×`, 83.0% GEMM)** | **187 cyc (`1.27×`)** | `40 → 27` |
+| `llama_gqa_block.onnx` | **7 / 3 ops** | **`2.17×` / `38.46 dB` (`cos≥0.999463`)** | 453 cyc | **422 cyc (`1.07×`, 84.1% GEMM)** | **452 cyc (`1.00×`, 87.6% GEMM)** | **`309 → 217`** |
+
+- **`-DAPEX_RT_USE_WFE=1` 회귀 (`custom_mlp_3layer.onnx`):** **`243c → 151c` (1.61×)**, DecOpt **`187c` (1.30×)** (`WFE_RTL_EXIT=0`).

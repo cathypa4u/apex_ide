@@ -153,4 +153,8 @@ flowchart LR
    - [floo_apex_noc.sv](../rtl/generated/floogen/floo_apex_noc.sv)는 실제 upstream 표준 AXI NI(`floo_nw_chimney` × 20 + `floo_nw_router` × 16)로 생성됨.
 5. **Yosys 0.33 면적 / 로직 뎁스(LTP) 실측:**
    - `apex_system_pod_sequencer`: **`533 cells`**, `100 FFs`, **`LTP = 18`** (1 GHz 여유 충족).
+   - `apex_noc_plane_router`: **`375 cells`**, `97 FFs`, **`LTP = 13`** (1 GHz 여유 충족).
    - `apex_noc_red_offload_alu`: v53(`LTP=58`, `25,089 cells`) → v54(`LTP=33`, `27,582 cells`, `3,443 FFs`) → **v55(`LTP=32`, `26,808 cells`, `2,931 FFs`, `−512 FFs` 및 `LTP −44.8%`)**.
+6. **Closed-Loop SoC 통합 검증 (`v58`) & 로컬 풀 칩 런북:**
+   - [apex_soc_coll_subsystem.sv](../rtl/mesh/apex_soc_coll_subsystem.sv) (`tb_soc_coll_subsystem.cpp`): Host Kick → `apex_system_pod_sequencer` → `apex_noc_plane_router` → 3단 `apex_noc_red_offload_alu` → `D2D_UCIE(12c)` → `IRQ` closed-loop Verilator **PASS** (`4-Pod × 4-Layer`, **`76 cyc`**, `Coll=4` INT32 bit-exact, `P0-Unicast=72`, `P1-Coll=4`).
+   - **로컬 워크스테이션 실행 (`bender` 필요):** [run_local_bender_soc.sh](../scripts/run_local_bender_soc.sh) — 전체 `FlooNoC` + `DRAMsim3` + `CVA6` SoC 의존성 체크아웃 및 Verilator 빌드 가이드.
