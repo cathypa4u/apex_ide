@@ -33,6 +33,8 @@ module apex_system_top_gen
   parameter int unsigned APEX_XDMA_NI_RROB_EN     = 0,
   parameter int unsigned APEX_XDMA_ROB_SLOTS      = 16,
   parameter int unsigned APEX_XDMA_DESKEW_MODE    = 2,
+  parameter int unsigned APEX_USE_UPSTREAM_AXI_XBAR = 1,
+  parameter int unsigned APEX_XBAR_SPARSE_MODE    = 1,
   parameter int unsigned DATA_W        = 512
 )(
   input  logic                                clk_i,

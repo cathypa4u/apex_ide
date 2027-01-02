@@ -61,6 +61,8 @@ noc:
     c_planes: 1                     # C:1 Collective Act/AllReduce plane (64 GB/s/edge)
     virtual_channels: 2
     steering_mode: "ADDR_INTERLEAVE"
+    use_upstream_axi_xbar: true
+    xbar_sparse_mode: "SPARSE_PAIRED"
   system_noc:
     topology: "2D_MESH_HIER"        # 2D_MESH_HIER | RING | CROSSBAR
     wide_bits: 512

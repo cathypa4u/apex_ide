@@ -56,6 +56,8 @@ noc:
     c_planes: 1                     # Collective (Mcast/Reduce/Barrier) planes (e.g., C:1)
     virtual_channels: 2
     steering_mode: "ASYMMETRIC_SPLIT" # ASYMMETRIC_SPLIT | ADDR_INTERLEAVE | LOAD_BALANCE_RR
+    use_upstream_axi_xbar: true     # Reuse pulp-platform/axi axi_xbar.sv for full AXI4
+    xbar_sparse_mode: "NO_EXT_LOOPBACK" # FULL | NO_EXT_LOOPBACK | SPARSE_PAIRED | CUSTOM
   system_noc:
     topology: "2D_MESH_HIER"        # 2D_MESH_HIER | RING | CROSSBAR
     wide_bits: 512                  # 256 | 512 | 1024

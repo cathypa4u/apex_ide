@@ -744,6 +744,11 @@ def main():
     ni_rrob_en = bool(xdma_cfg.get("ni_rrob_enable", False))
     rob_slots = max(2, int(xdma_cfg.get("rob_slots", 16)))
 
+    use_axi_xbar = bool(pod_noc_cfg.get("use_upstream_axi_xbar", True))
+    sparse_mode_str = str(pod_noc_cfg.get("xbar_sparse_mode", "NO_EXT_LOOPBACK")).upper()
+    sparse_mode_map = {"FULL": 0, "NO_EXT_LOOPBACK": 1, "SPARSE_PAIRED": 2, "CUSTOM": 3}
+    sparse_mode_id = sparse_mode_map.get(sparse_mode_str, 1)
+
     noc = {
         "topology": str(noc_cfg.get("topology", "2D_MESH_HIER")).upper(),
         "arch": str(noc_cfg.get("arch", "ASYMMETRIC_DUAL_PLANE")).upper(),
@@ -757,6 +762,10 @@ def main():
         # Scalable N (external) -> M (internal) Unicast plane counts
         "ext_u_planes": ext_u_planes,
         "int_u_planes": int_u_planes,
+        # Upstream pulp-platform/axi axi_xbar + Sparse Connectivity
+        "use_upstream_axi_xbar": use_axi_xbar,
+        "xbar_sparse_mode": sparse_mode_str,
+        "xbar_sparse_mode_id": sparse_mode_id,
         # Unified xDMA RoB/Deskew (Method A: BYPASS_1024B, Method B: TCDM_WR_THROUGH)
         "xdma_unified_rob_en": unified_rob_en,
         "xdma_ni_rrob_en": ni_rrob_en,
@@ -842,6 +851,8 @@ def main():
         f"  parameter int unsigned APEX_XDMA_NI_RROB_EN     = {1 if ni_rrob_en else 0},\n"
         f"  parameter int unsigned APEX_XDMA_ROB_SLOTS      = {rob_slots},\n"
         f"  parameter int unsigned APEX_XDMA_DESKEW_MODE    = {deskew_mode_id},\n"
+        f"  parameter int unsigned APEX_USE_UPSTREAM_AXI_XBAR = {1 if use_axi_xbar else 0},\n"
+        f"  parameter int unsigned APEX_XBAR_SPARSE_MODE    = {sparse_mode_id},\n"
     )
     sys_sv = sys_sv.replace(
         f"  parameter int unsigned DATA_W        = {noc['wide_bits']}\n",
@@ -913,6 +924,8 @@ def main():
     if noc["pod_intra_arch"] == "SYNC_XBAR":
         sys_flist.append("rtl/mesh/apex_pod_sync_xbar.sv")
         sys_flist.append("rtl/mesh/apex_pod_sync_xbar_6x6.sv")
+        if noc["use_upstream_axi_xbar"]:
+            sys_flist.append("rtl/mesh/apex_pod_axi_xbar.sv")
     if noc["interpod_cdc_en"]:
         sys_flist.append("rtl/mesh/apex_pod_cdc_link.sv")
     if noc["remapper_en"]:
@@ -931,7 +944,7 @@ def main():
     present_cnt = sum(1 for m in manifest if m["present_on_disk"])
     print(f"[SSOT-SYS] {cfg_path} -> {sys_pod_rows}x{sys_pod_cols} Pods ({total_tiles} Tiles, {total_tops:.2f} TOPS, {total_l1_mb:.1f} MB L1, {sys_dram_typ} {sys_dram_bw} GB/s)")
     print(f"           NoC      : {noc['topology']} / {noc['arch']} (W={noc['wide_bits']}b, WgtMC={int(noc['wgt_plane_multicast'])}, ActMC={int(noc['act_plane_multicast'])}, ExtU={ext_u_planes}<->IntU={int_u_planes})")
-    print(f"           TeraNoC  : Pod={noc['pod_intra_arch']} | CDC={int(noc['interpod_cdc_en'])} | Remap={int(noc['remapper_en'])}(grp={eff_grp},intlv={int(remapper_interleaved)}) | DRAM={noc['dram_addr_remap_mode']}(ILV_BIT={ilv_bit},CH_BITS={ch_bits})")
+    print(f"           TeraNoC  : Pod={noc['pod_intra_arch']} (axi_xbar={int(use_axi_xbar)}, sparse={sparse_mode_str}) | CDC={int(noc['interpod_cdc_en'])} | Remap={int(noc['remapper_en'])}(grp={eff_grp},intlv={int(remapper_interleaved)}) | DRAM={noc['dram_addr_remap_mode']}(ILV_BIT={ilv_bit},CH_BITS={ch_bits})")
     print(f"           xDMA-RoB : UnifiedRoB={int(unified_rob_en)}(slots={rob_slots}, mode={deskew_mode_str}) | NI_RRoB={int(ni_rrob_en)}")
     print(f"           Upstream : {present_cnt}/{len(manifest)} IPs verified on disk -> build/apex_upstream_manifest.json")
     print(f"           RTL Gen  : apex_noc_pod_gen.sv, apex_pod_top_gen.sv, apex_system_top_gen.sv")
