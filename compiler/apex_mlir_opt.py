@@ -233,13 +233,14 @@ def pass1_post_sched_sb_color(sched: List[OpNode]) -> Dict[str, int]:
             a_sym = g.operands[0] if len(g.operands) >= 1 else None
             b_sym = g.operands[1] if len(g.operands) >= 2 else None
             ks = g.attrs.get("k_slices", 4)
-            # 1) Within-GEMM overlapped preload: A(K+1) != B(K)
-            if res == b_sym and a_sym in tensor_addr:
-                hard.add((sb_pair(tensor_addr[a_sym]) + 2) & 0x6)
-            if res == a_sym and b_sym in tensor_addr:
-                hard.add((sb_pair(tensor_addr[b_sym]) - 2) & 0x6)
-            # 2) Cross-Command preload: gn.A != g.B_last
-            if g_idx + 1 < len(gemm_seq):
+            # 1) Within-GEMM overlapped preload: A(K+1) != B(K) (skip B when streamed via Bypass #1)
+            if g.byp_b == 0:
+                if res == b_sym and a_sym in tensor_addr:
+                    hard.add((sb_pair(tensor_addr[a_sym]) + 2) & 0x6)
+                if res == a_sym and b_sym in tensor_addr:
+                    hard.add((sb_pair(tensor_addr[b_sym]) - 2) & 0x6)
+            # 2) Cross-Command preload: gn.A != g.B_last (skip when g.byp_b == 1)
+            if g_idx + 1 < len(gemm_seq) and g.byp_b == 0:
                 gn = gemm_seq[g_idx + 1]
                 na_sym = gn.operands[0] if len(gn.operands) >= 1 else None
                 if res == na_sym and b_sym in tensor_addr:
@@ -253,12 +254,22 @@ def pass1_post_sched_sb_color(sched: List[OpNode]) -> Dict[str, int]:
                     if res == gp.res:
                         if a_sym in tensor_addr:
                             drain.add((sb_pair(tensor_addr[a_sym]) + 2) & 0x6)
-                        if b_sym in tensor_addr:
+                        if g.byp_b == 0 and b_sym in tensor_addr:
                             drain.add(sb_pair(tensor_addr[b_sym]))
                     if res == a_sym and gp.res in tensor_addr:
                         drain.add((sb_pair(tensor_addr[gp.res]) - 2) & 0x6)
-                    if res == b_sym and gp.res in tensor_addr:
+                    if g.byp_b == 0 and res == b_sym and gp.res in tensor_addr:
                         drain.add(sb_pair(tensor_addr[gp.res]))
+        # 4) VPU/RVV concurrent superbank avoidance against active GEMM A/C
+        for idx_o, o in enumerate(sched):
+            if o.res == res and o.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc"):
+                for j in range(max(0, idx_o - 2), min(len(sched), idx_o + 3)):
+                    gj = sched[j]
+                    if gj.op_kind == "apex.matmul":
+                        if gj.operands and gj.operands[0] in tensor_addr:
+                            drain.add(sb_pair(tensor_addr[gj.operands[0]]))
+                        if gj.byp_c == 0 and gj.res in tensor_addr:
+                            drain.add(sb_pair(tensor_addr[gj.res]))
         return hard, drain
 
     for idx, op in enumerate(sched):
@@ -443,11 +454,11 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             # 0: VPU/RVV ops that unblock a waiting matmul (run immediately in parallel)
             if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc") and unblocks_matmul(op):
                 return (0, 0, 0, dr, -crit_depth.get(op.res, 1))
-            # 1: Strictly serialize Bypass #1 (single shared u_byp1_fifo); allow 2-ahead only for disjoint TCDM loads
+            # 1: Strictly serialize Bypass #1 (single shared u_byp1_fifo); allow 4-ahead for disjoint TCDM loads
             if op.op_kind == "apex.xdma_load":
                 if op.byp_dst == 1 and byp1_in_flight >= 1:
                     return (5, 0, 0, stall, xdma_cons_idx[op.res])
-                if xdma_in_flight < 2:
+                if xdma_in_flight < 4:
                     return (1, 0, 0, stall, xdma_cons_idx[op.res])
             # 3: Ready matmul (zero-stall GEMMs first, keep VPU credits FIFO-ordered, then critical-path depth)
             if op.op_kind == "apex.matmul":

@@ -90,7 +90,7 @@ def apply_rope(x: np.ndarray) -> np.ndarray:
     return np.concatenate([x1 * c - x2 * s, x1 * s + x2 * c], axis=-1)
 
 
-def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027):
+def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027, layer_idx: int = 0):
     d, hq, hkv, ffn = spec["d"], spec["hq"], spec["hkv"], spec["ffn"]
     hd = d // hq
     d_kv = hkv * hd
@@ -100,22 +100,22 @@ def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027
         if not p.exists():
             raise FileNotFoundError(f"Checkpoint not found: {p}")
         raw = {}
+        key_map = {
+            "W_Q": ["W_Q", f"model.layers.{layer_idx}.self_attn.q_proj.weight"],
+            "W_K": ["W_K", f"model.layers.{layer_idx}.self_attn.k_proj.weight"],
+            "W_V": ["W_V", f"model.layers.{layer_idx}.self_attn.v_proj.weight"],
+            "W_O": ["W_O", f"model.layers.{layer_idx}.self_attn.o_proj.weight"],
+            "W_Gate": ["W_Gate", f"model.layers.{layer_idx}.mlp.gate_proj.weight"],
+            "W_Up": ["W_Up", f"model.layers.{layer_idx}.mlp.up_proj.weight"],
+            "W_Down": ["W_Down", f"model.layers.{layer_idx}.mlp.down_proj.weight"],
+        }
         if p.suffix == ".safetensors":
             import json as _json, struct as _struct
             with open(p, "rb") as _f:
                 hdr_len = _struct.unpack("<Q", _f.read(8))[0]
                 hdr = _json.loads(_f.read(hdr_len).decode("utf-8"))
                 data_base = 8 + hdr_len
-                cands = {
-                    "W_Q": ["W_Q", "model.layers.0.self_attn.q_proj.weight"],
-                    "W_K": ["W_K", "model.layers.0.self_attn.k_proj.weight"],
-                    "W_V": ["W_V", "model.layers.0.self_attn.v_proj.weight"],
-                    "W_O": ["W_O", "model.layers.0.self_attn.o_proj.weight"],
-                    "W_Gate": ["W_Gate", "model.layers.0.mlp.gate_proj.weight"],
-                    "W_Up": ["W_Up", "model.layers.0.mlp.up_proj.weight"],
-                    "W_Down": ["W_Down", "model.layers.0.mlp.down_proj.weight"],
-                }
-                needed = {c for lst in cands.values() for c in lst if c in hdr}
+                needed = {c for lst in key_map.values() for c in lst if c in hdr}
                 for k in needed:
                     meta = hdr[k]
                     s0, s1 = meta["data_offsets"]
@@ -133,16 +133,6 @@ def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027
         else:
             data = np.load(str(p))
             raw = {k: data[k] for k in data.files}
-        # Support standard APEX keys or HF layer-0 keys
-        key_map = {
-            "W_Q": ["W_Q", "model.layers.0.self_attn.q_proj.weight"],
-            "W_K": ["W_K", "model.layers.0.self_attn.k_proj.weight"],
-            "W_V": ["W_V", "model.layers.0.self_attn.v_proj.weight"],
-            "W_O": ["W_O", "model.layers.0.self_attn.o_proj.weight"],
-            "W_Gate": ["W_Gate", "model.layers.0.mlp.gate_proj.weight"],
-            "W_Up": ["W_Up", "model.layers.0.mlp.up_proj.weight"],
-            "W_Down": ["W_Down", "model.layers.0.mlp.down_proj.weight"],
-        }
         w = {}
         for dst, cands in key_map.items():
             for c in cands:
@@ -161,8 +151,8 @@ def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027
                         w[dst] = arr
                     break
         if len(w) != 7:
-            raise KeyError(f"Expected 7 layer-0 weights in {p}, found {list(w.keys())}")
-        return w, f"real_checkpoint:{p}"
+            raise KeyError(f"Expected 7 layer-{layer_idx} weights in {p}, found {list(w.keys())}")
+        return w, f"real_checkpoint:{p}:L{layer_idx}"
 
     # Realistic heavy-tailed synthetic BF16 weights at EXACT 1B-2B dimensions
     rng = np.random.default_rng(seed)
@@ -256,7 +246,7 @@ def run_gqa_layer(x_in: np.ndarray, weights: dict, spec: dict, w_mode, kv_mode: 
         Kc, kb = quant_kv(K, "ZP_INT6", 64, True)
         Vc, vb = quant_kv(V, "MXFP8", 32, False)
         kv_bytes = kb + vb
-    elif kv_mode == "TIER2_PYRAMID":
+    elif kv_mode in ("TIER2_PYRAMID_DENSE", "TIER2_PYRAMID", "TIER2_SPARSE"):
         Kc, Vc = np.zeros_like(K), np.zeros_like(V)
         kv_bytes = 0.0
         sink_end = min(4, S)
@@ -273,8 +263,9 @@ def run_gqa_layer(x_in: np.ndarray, weights: dict, spec: dict, w_mode, kv_mode: 
             vr, vb = quant_kv(V[sl], vf, 32, False)
             Kc[sl], Vc[sl] = kr, vr
             kv_bytes += kb + vb
-        # Ventaglio sparse cold-page eviction (~35% cold pages skipped -> 0 DRAM read)
-        kv_bytes *= 0.65
+        # Separate Dense Pyramid (no eviction, ~4.92 bpkv / 3.25x) vs Ventaglio Sparse (50% cold-age eviction)
+        if kv_mode in ("TIER2_PYRAMID", "TIER2_SPARSE"):
+            kv_bytes *= 0.65
     else:
         raise ValueError(kv_mode)
 
@@ -481,13 +472,15 @@ def main():
     ap.add_argument("--weights", default=None, help="Optional real checkpoint (.safetensors or .npz)")
     ap.add_argument("--seq", type=int, default=64, help="Sequence length for full-dim accuracy check")
     ap.add_argument("--dram-bw-gbs", type=float, default=153.6, help="Total Pod DRAM BW in GB/s (default: 153.6 for LP6 4ch)")
+    ap.add_argument("--layer-idx", type=int, default=0, help="Layer index for real checkpoint verification")
+    ap.add_argument("--multi-layer", default=None, help="Comma-separated layer indices (e.g. 0,5,11,16,21) for Layer-Adaptive Mixed-Type check")
     ap.add_argument("--out", default="build/bench_1b2b_onnx_report.json")
     args = ap.parse_args()
     tile_dram_bc = min(64.0, args.dram_bw_gbs / 4.0)
 
     spec = MODELS[args.model]
     onnx_p, mlir_p, hdr_p = export_onnx_and_compile_mlir(args.model, spec, args.seq)
-    weights, w_src = load_or_synth_weights(spec, args.weights)
+    weights, w_src = load_or_synth_weights(spec, args.weights, layer_idx=args.layer_idx)
 
     rng = np.random.default_rng(2027)
     x_in = (rng.standard_normal((args.seq, spec["d"])) * 0.5).astype(np.float32)
@@ -507,21 +500,22 @@ def main():
         "W_Q": "MXFP8_E4M3", "W_K": "MXFP8_E4M3", "W_V": "MXFP8_E4M3", "W_O": "MXFP8_E4M3",
         "W_Gate": "ZP_INT4_B64", "W_Up": "ZP_INT4_B64", "W_Down": "ZP_INT4_B64",
     }
-    MIXED_AGGRESSIVE = {
+    MIXED_DEEP_TAIL = {
         "W_Q": "MXFP6_E2M3", "W_K": "MXFP6_E2M3", "W_V": "MXFP6_E2M3", "W_O": "MXFP6_E2M3",
-        "W_Down": "ZP_INT4_B64", "W_Gate": "MXFP4_PAL3B", "W_Up": "MXFP4_PAL3B",
+        "W_Down": "MXFP6_E2M3", "W_Gate": "MXFP6_E2M3", "W_Up": "MXFP6_E2M3",
     }
 
     ff_out_gbs = round(tile_dram_bc * 4.0 / 3.0, 1)
     profiles = [
-        ("BF16 Baseline (Uncompressed)",                "BF16",             "BF16",           tile_dram_bc, True),
-        ("W=MXFP8 + KV BF16",                           "MXFP8_E4M3",       "BF16",           ff_out_gbs,   False),
-        ("W=MXFP6 + KV Strict (ZP6/MXFP8)",             "MXFP6_E2M3",       "TIER1_STRICT",   ff_out_gbs,   False),
-        ("W=Mixed(Attn/Dn=MXFP6,G/U=ZP4)+KV Tier2",     MIXED_BALANCED,     "TIER2_PYRAMID",  ff_out_gbs,   False),
-        ("W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2",        MIXED_ATTN8_FFN4,   "TIER2_PYRAMID",  ff_out_gbs,   False),
-        ("W=ZP_INT4(B64) + KV Tier1 (ZP4/MXFP4)",       "ZP_INT4_B64",      "TIER1_BALANCED", tile_dram_bc, False),
-        ("W=MXFP4 Dense + KV Tier1 (ZP4/MXFP4)",        "MXFP4_DENSE",      "TIER1_BALANCED", tile_dram_bc, False),
-        ("W=4b 3b-Palette [HIGH-LOSS] + KV T1",         "MXFP4_PAL3B",      "TIER1_BALANCED", ff_out_gbs,   False),
+        ("BF16 Baseline (Uncompressed)",                "BF16",             "BF16",                tile_dram_bc, True),
+        ("W=MXFP8 + KV BF16",                           "MXFP8_E4M3",       "BF16",                ff_out_gbs,   False),
+        ("W=MXFP6 + KV Strict (ZP6/MXFP8)",             "MXFP6_E2M3",       "TIER1_STRICT",        ff_out_gbs,   False),
+        ("W=MixedBal + KV Tier2 Dense (NoEvict)",       MIXED_BALANCED,     "TIER2_PYRAMID_DENSE", ff_out_gbs,   False),
+        ("W=MixedBal + KV Tier2 Sparse (Evict50%)",     MIXED_BALANCED,     "TIER2_SPARSE",        ff_out_gbs,   False),
+        ("W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2 Sp",     MIXED_ATTN8_FFN4,   "TIER2_SPARSE",        ff_out_gbs,   False),
+        ("W=ZP_INT4(B64) + KV Tier1 (ZP4/MXFP4)",       "ZP_INT4_B64",      "TIER1_BALANCED",      tile_dram_bc, False),
+        ("W=MXFP4 Dense + KV Tier1 (ZP4/MXFP4)",        "MXFP4_DENSE",      "TIER1_BALANCED",      tile_dram_bc, False),
+        ("W=4b 3b-Palette [HIGH-LOSS] + KV T1",         "MXFP4_PAL3B",      "TIER1_BALANCED",      ff_out_gbs,   False),
     ]
 
     acc_results = []
@@ -576,6 +570,41 @@ def main():
         )
     print("=" * 124)
 
+    multi_layer_rows = []
+    if args.multi_layer:
+        layer_ids = [int(x.strip()) for x in args.multi_layer.split(",") if x.strip()]
+        n_layers = spec["layers"]
+        print(f" [APEX LAYER-ADAPTIVE MIXED-TYPE CHECK] Layers={layer_ids} (Deep-tail promotion >=70% depth: L{int(0.70*(n_layers-1))}..L{n_layers-1})")
+        print(f"  {'Layer':<6} | {'MXFP4+T1':>10} | {'MixBal+T2':>10} | {'LayerAdapt+T2':>14} | {'MXFP6+Str':>10} | {'Adapt Mode'}")
+        print("  " + "-" * 84)
+        for li in layer_ids:
+            lw, _ = load_or_synth_weights(spec, args.weights, layer_idx=li)
+            ly_ref, _, _ = run_gqa_layer(x_bf16, lw, spec, "BF16", "BF16")
+            is_deep = (li / float(max(n_layers - 1, 1))) >= 0.70
+            adapt_wm = MIXED_DEEP_TAIL if is_deep else MIXED_BALANCED
+            adapt_lbl = "DEEP_MXFP6" if is_deep else "MIXED_BAL"
+            y_m4, _, _ = run_gqa_layer(x_bf16, lw, spec, "MXFP4_DENSE", "TIER1_BALANCED")
+            y_mb, _, _ = run_gqa_layer(x_bf16, lw, spec, MIXED_BALANCED, "TIER2_PYRAMID_DENSE")
+            y_ad, wr_ad, kvr_ad = run_gqa_layer(x_bf16, lw, spec, adapt_wm, "TIER2_PYRAMID_DENSE")
+            y_m6, _, _ = run_gqa_layer(x_bf16, lw, spec, "MXFP6_E2M3", "TIER1_STRICT")
+            row = {
+                "layer": li,
+                "mxfp4_t1_sqnr_db": round(sqnr_db(ly_ref, y_m4), 2),
+                "mixed_bal_t2_sqnr_db": round(sqnr_db(ly_ref, y_mb), 2),
+                "layer_adaptive_sqnr_db": round(sqnr_db(ly_ref, y_ad), 2),
+                "layer_adaptive_cos_sim": round(cosine_sim(ly_ref, y_ad), 6),
+                "layer_adaptive_w_ratio": round(wr_ad, 2),
+                "layer_adaptive_kv_ratio": round(kvr_ad, 2),
+                "mxfp6_strict_sqnr_db": round(sqnr_db(ly_ref, y_m6), 2),
+                "adapt_mode": adapt_lbl,
+            }
+            multi_layer_rows.append(row)
+            print(
+                f"  L{li:<5d} | {row['mxfp4_t1_sqnr_db']:7.2f} dB | {row['mixed_bal_t2_sqnr_db']:7.2f} dB | "
+                f"{row['layer_adaptive_sqnr_db']:11.2f} dB | {row['mxfp6_strict_sqnr_db']:7.2f} dB | {adapt_lbl}"
+            )
+        print("=" * 124)
+
     out_path = pathlib.Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps({
@@ -586,6 +615,7 @@ def main():
         "artifacts": {"onnx": onnx_p, "mlir": mlir_p, "cmd_header": hdr_p},
         "accuracy_and_perf_vs_bf16": acc_results,
         "gvsoc_v51_1b2b_cycles": cyc_rows,
+        "multi_layer_adaptive": multi_layer_rows,
     }, indent=2), encoding="utf-8")
     print(f"[DONE] Report saved -> {out_path}")
 

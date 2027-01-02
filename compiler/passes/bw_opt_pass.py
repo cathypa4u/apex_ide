@@ -365,11 +365,19 @@ def _pack_tensor_hw(arr: np.ndarray, fmt: str) -> bytes:
     return raw
 
 
+def _extract_layer_idx(name: str) -> int | None:
+    import re
+    m = re.search(r"(?:layers?[._]|block[._])(\d+)", name)
+    return int(m.group(1)) if m else None
+
+
 def _pick_target_driven_format(
     t: ApexTensor,
     policy: str,
     awq_sal: float,
     smooth_alpha: float,
+    layer_idx: int | None = None,
+    total_layers: int = 0,
 ) -> tuple[str, dict[str, Any]]:
     """Select highest-compression format that meets POLICY_TARGETS SQNR & Cosine."""
     if policy == "bf16" or t.data is None or t.data.ndim < 2 or t.data.size < 256:
@@ -389,6 +397,16 @@ def _pick_target_driven_format(
     if not is_hot and awq_sal >= 0.12 and policy in ("balanced", "auto"):
         req_sqnr = max(req_sqnr, tgt["min_sqnr_db"] + 1.5)
         req_cos = max(req_cos, tgt["min_cos"] + 0.002)
+    # Layer-Adaptive Mixed-Type: deep tail layers (>=70% depth) suffer sharper SQNR
+    # degradation on real 1B-2B weights (e.g. TinyLlama L21), so promote to >=18 dB tier.
+    if (
+        layer_idx is not None
+        and total_layers > 1
+        and (layer_idx / float(total_layers - 1)) >= 0.70
+        and policy in ("balanced", "auto")
+    ):
+        req_sqnr = max(req_sqnr, 18.0)
+        req_cos = max(req_cos, 0.985)
 
     best_res: dict[str, Any] | None = None
     for cand in CANDIDATE_ORDER:
@@ -562,6 +580,9 @@ def run_bw_opt_pass(
     cos_list: list[float] = []
     codec_table_sample: list[dict[str, Any]] = []
 
+    layer_indices = [li for t in graph.tensors.values() if t.is_weight and (li := _extract_layer_idx(t.name)) is not None]
+    total_layers = (max(layer_indices) + 1) if layer_indices else 0
+
     for t in graph.tensors.values():
         if not t.is_weight:
             continue
@@ -569,7 +590,11 @@ def run_bw_opt_pass(
         awq_sal = _awq_salience_energy(t.data)
         t.sensitivity_score = score
 
-        fmt, qres = _pick_target_driven_format(t, policy, awq_sal, smooth_alpha)
+        fmt, qres = _pick_target_driven_format(
+            t, policy, awq_sal, smooth_alpha,
+            layer_idx=_extract_layer_idx(t.name),
+            total_layers=total_layers,
+        )
         meta = FMT_META[fmt]
         t.quant_fmt = fmt
         t.hw_fmt_id = meta["id"]
