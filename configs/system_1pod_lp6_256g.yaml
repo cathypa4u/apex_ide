@@ -44,10 +44,10 @@ noc:
   arch: "ASYMMETRIC_DUAL_PLANE"     # SINGLE_PLANE | ASYMMETRIC_DUAL_PLANE
   wide_bits: 512
   narrow_bits: 32
-  wgt_plane_multicast: false        # Weight Plane: Unicast-only (EnMulticast=0)
+  wgt_plane_multicast: true         # C-Plane Weight Multicast enabled (4x effective Wgt BW)
   act_plane_multicast: true         # Act/Collective Plane: XY-Mask Multicast (EnMulticast=1)
   pod_link_bits: 512
-  planes_per_pod_edge: 2
+  planes_per_pod_edge: 3
   virtual_channels: 2
   pod_intra_arch: "SYNC_XBAR"       # SYNC_XBAR (TeraNoC Group) | FLOONOC_MESH
   interpod_cdc_en: true             # Sync-Async GALS boundary (common_cells cdc_fifo_gray)
@@ -58,7 +58,7 @@ noc:
     topology: "2D_MESH"
     wide_bits: 512
     narrow_bits: 32
-    u_planes: 2
+    u_planes: 3
     c_planes: 1
     virtual_channels: 2
     steering_mode: "ADDR_INTERLEAVE"
@@ -68,7 +68,7 @@ noc:
     topology: "2D_MESH_HIER"
     wide_bits: 512
     narrow_bits: 64
-    u_planes: 2
+    u_planes: 3
     c_planes: 1
     virtual_channels: 2
     steering_mode: "ADDR_INTERLEAVE"

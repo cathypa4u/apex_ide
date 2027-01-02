@@ -454,9 +454,9 @@ def compile_optimized(ops_orig: List[OpNode], target: dict) -> List[OpNode]:
             # 0: VPU/RVV ops that unblock a waiting matmul (run immediately in parallel)
             if op.op_kind in ("apex.vpu_epilogue", "apex.rvv_cc") and unblocks_matmul(op):
                 return (0, 0, 0, dr, -crit_depth.get(op.res, 1))
-            # 1: Strictly serialize Bypass #1 (single shared u_byp1_fifo); allow 4-ahead for disjoint TCDM loads
+            # 1: Ping-Pong Bypass #1 (BYP1_FIFO_DEPTH=128 holds 2 streams); allow 4-ahead for disjoint TCDM loads
             if op.op_kind == "apex.xdma_load":
-                if op.byp_dst == 1 and byp1_in_flight >= 1:
+                if op.byp_dst == 1 and byp1_in_flight >= 2:
                     return (5, 0, 0, stall, xdma_cons_idx[op.res])
                 if xdma_in_flight < 4:
                     return (1, 0, 0, stall, xdma_cons_idx[op.res])
@@ -773,9 +773,14 @@ def main():
     target_path = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/apex_compiler_target.json")
     mlir_path   = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "compiler/ir/llm_full_layer.mlir")
     out_path    = pathlib.Path(sys.argv[3] if len(sys.argv) > 3 else "sw/generated/llm_full_layer_mlir_cmd.h")
+    macro_m     = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 
     target = json.loads(target_path.read_text(encoding="utf-8"))
     raw_ops = parse_mlir(mlir_path)
+    if macro_m > 0:
+        for op in raw_ops:
+            if op.op_kind == "apex.matmul" and op.attrs.get("m", 64) >= 64:
+                op.attrs["m"] = macro_m
     naive_ops = compile_naive(raw_ops)
     opt_ops = compile_optimized(raw_ops, target)
     dec_ops = compile_decode_batched_w2(raw_ops, target)

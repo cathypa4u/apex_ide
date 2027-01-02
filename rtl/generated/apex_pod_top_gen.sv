@@ -2,7 +2,7 @@
 // AUTO-GENERATED from configs/system_1pod_lp6_256g.yaml (apex_sys_1pod_lp6_256g v51.0.0) — DO NOT EDIT
 // APEX-LLM v66 Pod Top: 2x2 = 4 Tiles
 //   Intra-Pod NoC  : SYNC_XBAR (DATA_W=512b, Narrow=32b)
-//   Ext-NoC Bridge : TeraNoC Boundary (CDC=1, DRAM_Remap=3, CH=4) + N-to-M (2<->2)
+//   Ext-NoC Bridge : TeraNoC Boundary (CDC=1, DRAM_Remap=3, CH=4) + N-to-M (3<->3)
 //   xDMA Ingress   : UnifiedRoB=1 (slots=16, mode=2, NI_RRoB=0)
 //   (Identical external NoC contract for both SYNC_XBAR and FLOONOC_MESH!)
 // =============================================================================
@@ -17,8 +17,8 @@ module apex_pod_top_gen
   parameter bit          INTERPOD_CDC_EN = 1'b1,
   parameter int unsigned DRAM_REMAP_MODE = 3,
   parameter int unsigned DRAM_NUM_CH     = 4,
-  parameter int unsigned N_EXT_U_PLANES  = 2,
-  parameter int unsigned M_INT_U_PLANES  = 2,
+  parameter int unsigned N_EXT_U_PLANES  = 3,
+  parameter int unsigned M_INT_U_PLANES  = 3,
   parameter bit          UNIFIED_ROB_EN  = 1'b1,
   parameter int unsigned ROB_SLOTS       = 16
 )(
@@ -131,7 +131,7 @@ module apex_pod_top_gen
     .ch_sel_o   ( pod_ext_dram_ch_sel        )
   );
 
-  // Scalable N-to-M Burst-Safe Plane Bridge (Ext U=2 <-> Int U=2)
+  // Scalable N-to-M Burst-Safe Plane Bridge (Ext U=3 <-> Int U=3)
   logic [N_EXT_U_PLANES-1:0]             n2m_ing_ext_vld, n2m_ing_ext_rdy;
   logic [N_EXT_U_PLANES-1:0][DATA_W-1:0] n2m_ing_ext_data;
   logic [M_INT_U_PLANES-1:0]             n2m_ing_int_vld, n2m_ing_int_rdy;

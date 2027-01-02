@@ -176,8 +176,8 @@ module apex_hybrid_tile_top
   logic [APEX_GEMM_HCI_B_BITS-1:0] byp1_rd_data;
   logic                            byp2_active, byp2_ready;
 
-  // 64-deep Bypass #1 elastic prefetch FIFO (1R1W RF/SRAM FWFT, read-enable gated)
-  localparam int unsigned BYP1_FIFO_DEPTH = 64;
+  // 128-deep Ping-Pong Bypass #1 elastic prefetch FIFO (holds 2x k_slices=4 streams, 1R1W RF/SRAM FWFT)
+  localparam int unsigned BYP1_FIFO_DEPTH = 128;
   wire byp1_soft_rst = ctrl_req_i && ctrl_we_i && sel_gemm && (ctrl_addr_i[7:0] == 8'h20) && ctrl_wdata_i[1];
   apex_fifo_rf_1r1w #(
     .DATA_W  ( APEX_GEMM_HCI_B_BITS ),

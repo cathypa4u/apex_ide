@@ -1,6 +1,6 @@
 // AUTO-GENERATED v51 Llama-3.2-1B (d=2048, hq=32, hkv=8, ffn=8192)
 module @llama_3_2_1b_layer0 {
-  func.func @forward(%x_in: tensor<64x2048xbf16>) -> tensor<64x2048xbf16> {
+  func.func @forward(%x_in: tensor<512x2048xbf16>) -> tensor<512x2048xbf16> {
     %norm_x = apex.vpu_epilogue {op = "rmsnorm", lut_op = 1 : i32, beats = 16 : i32} (%x_in)
     %w0 = apex.xdma_load {l2_addr = 0x81000000 : i64, beats = 16 : i32, fmt = 0 : i32} ()
     %q = apex.matmul {m = 64 : i32, n = 128 : i32, k_slices = 4 : i32} (%norm_x, %w0)
@@ -22,6 +22,6 @@ module @llama_3_2_1b_layer0 {
     %up = apex.matmul {m = 64 : i32, n = 128 : i32, k_slices = 4 : i32} (%post_n, %w5)
     %w6 = apex.xdma_load {l2_addr = 0x83A00000 : i64, beats = 16 : i32, fmt = 0 : i32} ()
     %y_out = apex.matmul {m = 64 : i32, n = 128 : i32, k_slices = 4 : i32} (%swig, %w6)
-    return %y_out : tensor<64x2048xbf16>
+    return %y_out : tensor<512x2048xbf16>
   }
 }

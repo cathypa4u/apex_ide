@@ -21,59 +21,35 @@ typedef logic [$clog2(NumCollectOps)-1:0] collect_op_t;
   //   Endpoint Dimensions   //
   /////////////////////////////
 
-  localparam int unsigned NumApexTileX = 4;
-localparam int unsigned NumApexTileY = 4;
+  localparam int unsigned NumApexTileX = 2;
+localparam int unsigned NumApexTileY = 2;
 
 
   /////////////////////
   //   Address Map   //
   /////////////////////
 
-  typedef enum logic[4:0] {
+  typedef enum logic[2:0] {
     ApexTileX0Y0 = 0,
     ApexTileX0Y1 = 1,
-    ApexTileX0Y2 = 2,
-    ApexTileX0Y3 = 3,
-    ApexTileX1Y0 = 4,
-    ApexTileX1Y1 = 5,
-    ApexTileX1Y2 = 6,
-    ApexTileX1Y3 = 7,
-    ApexTileX2Y0 = 8,
-    ApexTileX2Y1 = 9,
-    ApexTileX2Y2 = 10,
-    ApexTileX2Y3 = 11,
-    ApexTileX3Y0 = 12,
-    ApexTileX3Y1 = 13,
-    ApexTileX3Y2 = 14,
-    ApexTileX3Y3 = 15,
-    NumEndpoints = 16} ep_id_e;
+    ApexTileX1Y0 = 2,
+    ApexTileX1Y1 = 3,
+    NumEndpoints = 4} ep_id_e;
 
 
 
-  typedef enum logic[3:0] {
+  typedef enum logic[1:0] {
     ApexTileX0Y0SamIdx = 0,
     ApexTileX0Y1SamIdx = 1,
-    ApexTileX0Y2SamIdx = 2,
-    ApexTileX0Y3SamIdx = 3,
-    ApexTileX1Y0SamIdx = 4,
-    ApexTileX1Y1SamIdx = 5,
-    ApexTileX1Y2SamIdx = 6,
-    ApexTileX1Y3SamIdx = 7,
-    ApexTileX2Y0SamIdx = 8,
-    ApexTileX2Y1SamIdx = 9,
-    ApexTileX2Y2SamIdx = 10,
-    ApexTileX2Y3SamIdx = 11,
-    ApexTileX3Y0SamIdx = 12,
-    ApexTileX3Y1SamIdx = 13,
-    ApexTileX3Y2SamIdx = 14,
-    ApexTileX3Y3SamIdx = 15} sam_idx_e;
+    ApexTileX1Y0SamIdx = 2,
+    ApexTileX1Y1SamIdx = 3} sam_idx_e;
 
 
 
   typedef logic[0:0] rob_idx_t;
 typedef logic[0:0] port_id_t;
-typedef logic[1:0] x_bits_t;
-typedef logic[1:0] y_bits_t;
+typedef logic[0:0] x_bits_t;
+typedef logic[0:0] y_bits_t;
 typedef struct packed {
     x_bits_t x;
     y_bits_t y;
@@ -89,7 +65,7 @@ typedef logic route_t;
     id_t end_addr;
   } route_map_rule_t;
 
-  localparam int unsigned SamNumRules = 16;
+  localparam int unsigned SamNumRules = 4;
 
 typedef struct packed {
     id_t idx;
@@ -98,48 +74,12 @@ typedef struct packed {
 } sam_rule_t;
 
 localparam sam_rule_t[SamNumRules-1:0] Sam = '{
-'{    idx: '{x: 3, y: 3, port_id: 0},
-    start_addr: 48'h000020f00000,
-    end_addr: 48'h000021000000},// ApexTileX3Y3
-'{    idx: '{x: 3, y: 2, port_id: 0},
-    start_addr: 48'h000020e00000,
-    end_addr: 48'h000020f00000},// ApexTileX3Y2
-'{    idx: '{x: 3, y: 1, port_id: 0},
-    start_addr: 48'h000020d00000,
-    end_addr: 48'h000020e00000},// ApexTileX3Y1
-'{    idx: '{x: 3, y: 0, port_id: 0},
-    start_addr: 48'h000020c00000,
-    end_addr: 48'h000020d00000},// ApexTileX3Y0
-'{    idx: '{x: 2, y: 3, port_id: 0},
-    start_addr: 48'h000020b00000,
-    end_addr: 48'h000020c00000},// ApexTileX2Y3
-'{    idx: '{x: 2, y: 2, port_id: 0},
-    start_addr: 48'h000020a00000,
-    end_addr: 48'h000020b00000},// ApexTileX2Y2
-'{    idx: '{x: 2, y: 1, port_id: 0},
-    start_addr: 48'h000020900000,
-    end_addr: 48'h000020a00000},// ApexTileX2Y1
-'{    idx: '{x: 2, y: 0, port_id: 0},
-    start_addr: 48'h000020800000,
-    end_addr: 48'h000020900000},// ApexTileX2Y0
-'{    idx: '{x: 1, y: 3, port_id: 0},
-    start_addr: 48'h000020700000,
-    end_addr: 48'h000020800000},// ApexTileX1Y3
-'{    idx: '{x: 1, y: 2, port_id: 0},
-    start_addr: 48'h000020600000,
-    end_addr: 48'h000020700000},// ApexTileX1Y2
 '{    idx: '{x: 1, y: 1, port_id: 0},
-    start_addr: 48'h000020500000,
-    end_addr: 48'h000020600000},// ApexTileX1Y1
-'{    idx: '{x: 1, y: 0, port_id: 0},
-    start_addr: 48'h000020400000,
-    end_addr: 48'h000020500000},// ApexTileX1Y0
-'{    idx: '{x: 0, y: 3, port_id: 0},
     start_addr: 48'h000020300000,
-    end_addr: 48'h000020400000},// ApexTileX0Y3
-'{    idx: '{x: 0, y: 2, port_id: 0},
+    end_addr: 48'h000020400000},// ApexTileX1Y1
+'{    idx: '{x: 1, y: 0, port_id: 0},
     start_addr: 48'h000020200000,
-    end_addr: 48'h000020300000},// ApexTileX0Y2
+    end_addr: 48'h000020300000},// ApexTileX1Y0
 '{    idx: '{x: 0, y: 1, port_id: 0},
     start_addr: 48'h000020100000,
     end_addr: 48'h000020200000},// ApexTileX0Y1
@@ -149,7 +89,7 @@ localparam sam_rule_t[SamNumRules-1:0] Sam = '{
 
 };
 
-    localparam int unsigned CollectiveSamNumRules = 16;
+    localparam int unsigned CollectiveSamNumRules = 4;
 
 typedef struct packed {
     int unsigned offset;
@@ -170,147 +110,39 @@ typedef struct packed {
 } collective_sam_rule_t;
 
 localparam collective_sam_rule_t[CollectiveSamNumRules-1:0] CollectiveSam = '{
-'{    idx: '{    id: '{x: 3, y: 3, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020f00000,
-    end_addr: 48'h000021000000},// ApexTileX3Y3
-'{    idx: '{    id: '{x: 3, y: 2, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020e00000,
-    end_addr: 48'h000020f00000},// ApexTileX3Y2
-'{    idx: '{    id: '{x: 3, y: 1, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020d00000,
-    end_addr: 48'h000020e00000},// ApexTileX3Y1
-'{    idx: '{    id: '{x: 3, y: 0, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020c00000,
-    end_addr: 48'h000020d00000},// ApexTileX3Y0
-'{    idx: '{    id: '{x: 2, y: 3, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020b00000,
-    end_addr: 48'h000020c00000},// ApexTileX2Y3
-'{    idx: '{    id: '{x: 2, y: 2, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020a00000,
-    end_addr: 48'h000020b00000},// ApexTileX2Y2
-'{    idx: '{    id: '{x: 2, y: 1, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020900000,
-    end_addr: 48'h000020a00000},// ApexTileX2Y1
-'{    idx: '{    id: '{x: 2, y: 0, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020800000,
-    end_addr: 48'h000020900000},// ApexTileX2Y0
-'{    idx: '{    id: '{x: 1, y: 3, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020700000,
-    end_addr: 48'h000020800000},// ApexTileX1Y3
-'{    idx: '{    id: '{x: 1, y: 2, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020600000,
-    end_addr: 48'h000020700000},// ApexTileX1Y2
 '{    idx: '{    id: '{x: 1, y: 1, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
+    mask_x: '{    offset: 21,
+    len: 1,
     base_id: 0},
     mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020500000,
-    end_addr: 48'h000020600000},// ApexTileX1Y1
-'{    idx: '{    id: '{x: 1, y: 0, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
-    base_id: 0}},
-    start_addr: 48'h000020400000,
-    end_addr: 48'h000020500000},// ApexTileX1Y0
-'{    idx: '{    id: '{x: 0, y: 3, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
-    base_id: 0},
-    mask_y: '{    offset: 20,
-    len: 2,
+    len: 1,
     base_id: 0}},
     start_addr: 48'h000020300000,
-    end_addr: 48'h000020400000},// ApexTileX0Y3
-'{    idx: '{    id: '{x: 0, y: 2, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
+    end_addr: 48'h000020400000},// ApexTileX1Y1
+'{    idx: '{    id: '{x: 1, y: 0, port_id: 0},
+    mask_x: '{    offset: 21,
+    len: 1,
     base_id: 0},
     mask_y: '{    offset: 20,
-    len: 2,
+    len: 1,
     base_id: 0}},
     start_addr: 48'h000020200000,
-    end_addr: 48'h000020300000},// ApexTileX0Y2
+    end_addr: 48'h000020300000},// ApexTileX1Y0
 '{    idx: '{    id: '{x: 0, y: 1, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
+    mask_x: '{    offset: 21,
+    len: 1,
     base_id: 0},
     mask_y: '{    offset: 20,
-    len: 2,
+    len: 1,
     base_id: 0}},
     start_addr: 48'h000020100000,
     end_addr: 48'h000020200000},// ApexTileX0Y1
 '{    idx: '{    id: '{x: 0, y: 0, port_id: 0},
-    mask_x: '{    offset: 22,
-    len: 2,
+    mask_x: '{    offset: 21,
+    len: 1,
     base_id: 0},
     mask_y: '{    offset: 20,
-    len: 2,
+    len: 1,
     base_id: 0}},
     start_addr: 48'h000020000000,
     end_addr: 48'h000020100000} // ApexTileX0Y0
@@ -322,9 +154,9 @@ localparam collective_sam_rule_t[CollectiveSamNumRules-1:0] CollectiveSam = '{
   localparam route_cfg_t RouteCfg = '{    RouteAlgo: XYRouting,
     UseIdTable: 1'b1,
     XYAddrOffsetX: 30,
-    XYAddrOffsetY: 32,
+    XYAddrOffsetY: 31,
     IdAddrOffset: 0,
-    NumSamRules: 16,
+    NumSamRules: 4,
     NumRoutes: 0,
     CollectiveCfg: '{    OpCfg: '{    EnNarrowMulticast: 1'b0,
     EnWideMulticast: 1'b1,
@@ -342,7 +174,7 @@ typedef logic[63:0] collective_axi_narrow_in_data_t;
 typedef logic[7:0] collective_axi_narrow_in_strb_t;
 typedef logic[4:0] collective_axi_narrow_in_id_t;
 typedef struct packed {
-    logic [31:0] collective_mask;
+    logic [7:0] collective_mask;
     logic [3:0] collective_op;
     logic [4:0] user;
 } collective_axi_narrow_in_user_t;
@@ -366,7 +198,7 @@ typedef logic[63:0] collective_axi_narrow_out_data_t;
 typedef logic[7:0] collective_axi_narrow_out_strb_t;
 typedef logic[1:0] collective_axi_narrow_out_id_t;
 typedef struct packed {
-    logic [31:0] collective_mask;
+    logic [7:0] collective_mask;
     logic [3:0] collective_op;
     logic [4:0] user;
 } collective_axi_narrow_out_user_t;
@@ -388,9 +220,9 @@ typedef struct packed {
     typedef logic[47:0] collective_axi_wide_in_addr_t;
 typedef logic[511:0] collective_axi_wide_in_data_t;
 typedef logic[63:0] collective_axi_wide_in_strb_t;
-typedef logic[2:0] collective_axi_wide_in_id_t;
+typedef logic[4:0] collective_axi_wide_in_id_t;
 typedef struct packed {
-    logic [31:0] collective_mask;
+    logic [7:0] collective_mask;
     logic [3:0] collective_op;
 } collective_axi_wide_in_user_t;
 
@@ -400,7 +232,7 @@ typedef struct packed {
     typedef logic[47:0] axi_wide_in_addr_t;
 typedef logic[511:0] axi_wide_in_data_t;
 typedef logic[63:0] axi_wide_in_strb_t;
-typedef logic[2:0] axi_wide_in_id_t;
+typedef logic[4:0] axi_wide_in_id_t;
 typedef logic[0:0] axi_wide_in_user_t;
 `AXI_TYPEDEF_ALL_CT(axi_wide_in,             axi_wide_in_req_t,             axi_wide_in_rsp_t,             axi_wide_in_addr_t,             axi_wide_in_id_t,             axi_wide_in_data_t,             axi_wide_in_strb_t,             axi_wide_in_user_t)
 
@@ -408,9 +240,9 @@ typedef logic[0:0] axi_wide_in_user_t;
     typedef logic[47:0] collective_axi_wide_out_addr_t;
 typedef logic[511:0] collective_axi_wide_out_data_t;
 typedef logic[63:0] collective_axi_wide_out_strb_t;
-typedef logic[0:0] collective_axi_wide_out_id_t;
+typedef logic[3:0] collective_axi_wide_out_id_t;
 typedef struct packed {
-    logic [31:0] collective_mask;
+    logic [7:0] collective_mask;
     logic [3:0] collective_op;
 } collective_axi_wide_out_user_t;
 
@@ -420,7 +252,7 @@ typedef struct packed {
     typedef logic[47:0] axi_wide_out_addr_t;
 typedef logic[511:0] axi_wide_out_data_t;
 typedef logic[63:0] axi_wide_out_strb_t;
-typedef logic[0:0] axi_wide_out_id_t;
+typedef logic[3:0] axi_wide_out_id_t;
 typedef logic[0:0] axi_wide_out_user_t;
 `AXI_TYPEDEF_ALL_CT(axi_wide_out,             axi_wide_out_req_t,             axi_wide_out_rsp_t,             axi_wide_out_addr_t,             axi_wide_out_id_t,             axi_wide_out_data_t,             axi_wide_out_strb_t,             axi_wide_out_user_t)
 
@@ -434,8 +266,8 @@ typedef logic[0:0] axi_wide_out_user_t;
     UserWidth: 5};
 localparam axi_cfg_t AxiCfgW = '{    AddrWidth: 48,
     DataWidth: 512,
-    InIdWidth: 3,
-    OutIdWidth: 1,
+    InIdWidth: 5,
+    OutIdWidth: 4,
     UserWidth: 1};
 `FLOO_TYPEDEF_NW_CHAN_ALL(axi, req, rsp, wide,             axi_narrow_in, axi_wide_in, AxiCfgN, AxiCfgW, hdr_t)
 

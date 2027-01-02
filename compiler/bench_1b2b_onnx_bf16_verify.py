@@ -580,12 +580,15 @@ def main():
         for li in layer_ids:
             lw, _ = load_or_synth_weights(spec, args.weights, layer_idx=li)
             ly_ref, _, _ = run_gqa_layer(x_bf16, lw, spec, "BF16", "BF16")
-            is_deep = (li / float(max(n_layers - 1, 1))) >= 0.70
+            depth_ratio = li / float(max(n_layers - 1, 1))
+            is_tail_strict = depth_ratio >= 0.85
+            is_deep = depth_ratio >= 0.70
             adapt_wm = MIXED_DEEP_TAIL if is_deep else MIXED_BALANCED
-            adapt_lbl = "DEEP_MXFP6" if is_deep else "MIXED_BAL"
+            adapt_kv = "TIER1_STRICT" if is_tail_strict else "TIER2_PYRAMID_DENSE"
+            adapt_lbl = "DEEP_STRICT" if is_tail_strict else ("DEEP_MXFP6" if is_deep else "MIXED_BAL")
             y_m4, _, _ = run_gqa_layer(x_bf16, lw, spec, "MXFP4_DENSE", "TIER1_BALANCED")
             y_mb, _, _ = run_gqa_layer(x_bf16, lw, spec, MIXED_BALANCED, "TIER2_PYRAMID_DENSE")
-            y_ad, wr_ad, kvr_ad = run_gqa_layer(x_bf16, lw, spec, adapt_wm, "TIER2_PYRAMID_DENSE")
+            y_ad, wr_ad, kvr_ad = run_gqa_layer(x_bf16, lw, spec, adapt_wm, adapt_kv)
             y_m6, _, _ = run_gqa_layer(x_bf16, lw, spec, "MXFP6_E2M3", "TIER1_STRICT")
             row = {
                 "layer": li,

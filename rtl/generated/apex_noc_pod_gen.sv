@@ -3,7 +3,7 @@
 // APEX-LLM v51 Cfg-Driven Pod NoC (2x2 = 4 Tiles)
 //   Topology       : 2D_MESH_HIER
 //   Architecture   : ASYMMETRIC_DUAL_PLANE (DATA_W=512b, Narrow=32b, VCs=2)
-//   Weight Plane   : EnMulticast=0 (UNICAST-ONLY — area/power optimal)
+//   Weight Plane   : EnMulticast=1 (MULTICAST)
 //   Act/Coll Plane : EnMulticast=1 (XY-MASK MULTICAST)
 //   Upstream IP    : FondazioneChipsIT/FlooNoC (floo_router)
 // =============================================================================
@@ -20,7 +20,7 @@ module apex_noc_pod_gen
   input  logic                            clk_i,
   input  logic                            rst_ni,
 
-  // Weight Plane Injection Port (Unicast-optimized, EnMulticast=0)
+  // Weight Plane Injection Port (Unicast-optimized, EnMulticast=1)
   input  logic                            wgt_inj_valid_i,
   output logic                            wgt_inj_ready_o,
   input  logic [DATA_W-1:0]               wgt_inj_data_i,
@@ -53,19 +53,19 @@ module apex_noc_pod_gen
   output logic [N_TILES-1:0][31:0]        perf_tile_rx_beats_o
 );
 
-  // Weight Plane — TeraNoC-style 1-cyc Sync Xbar (EnMulticast=0)
+  // Weight Plane — TeraNoC-style 1-cyc Sync Xbar (EnMulticast=1)
   apex_pod_sync_xbar #(
     .DATA_W ( DATA_W ),
     .MESH_X ( MESH_X ),
     .MESH_Y ( MESH_Y ),
-    .EN_MULTICAST ( 1'b0 )
+    .EN_MULTICAST ( 1'b1 )
   ) u_plane_weight (
     .clk_i                ( clk_i                 ),
     .rst_ni               ( rst_ni                ),
     .l2_inj_valid_i       ( wgt_inj_valid_i       ),
     .l2_inj_ready_o       ( wgt_inj_ready_o       ),
     .l2_inj_data_i        ( wgt_inj_data_i        ),
-    .l2_inj_bcast_i       ( 1'b0 & wgt_inj_bcast_i ),
+    .l2_inj_bcast_i       ( 1'b1 & wgt_inj_bcast_i ),
     .l2_inj_dst_x_i       ( wgt_inj_dst_x_i       ),
     .l2_inj_dst_y_i       ( wgt_inj_dst_y_i       ),
     .l2_inj_mask_x_i      ( wgt_inj_mask_x_i      ),

@@ -31,30 +31,30 @@
     "wide_bits": 512,
     "narrow_bits": 32,
     "dual_plane": true,
-    "wgt_plane_multicast": false,
+    "wgt_plane_multicast": true,
     "act_plane_multicast": true,
     "pod_link_bits": 512,
-    "planes_per_pod_edge": 2,
+    "planes_per_pod_edge": 3,
     "virtual_channels": 2,
     "pod_noc": {
       "topology": "2D_MESH",
       "wide_bits": 512,
       "narrow_bits": 32,
-      "u_planes": 2,
+      "u_planes": 3,
       "c_planes": 1,
       "virtual_channels": 2,
       "steering_mode": "ADDR_INTERLEAVE",
-      "agg_bw_gbs": 192
+      "agg_bw_gbs": 256
     },
     "system_noc": {
       "topology": "2D_MESH_HIER",
       "wide_bits": 512,
       "narrow_bits": 64,
-      "u_planes": 2,
+      "u_planes": 3,
       "c_planes": 1,
       "virtual_channels": 2,
       "steering_mode": "ADDR_INTERLEAVE",
-      "agg_bw_gbs": 192
+      "agg_bw_gbs": 256
     }
   },
   "upstream_ips": {

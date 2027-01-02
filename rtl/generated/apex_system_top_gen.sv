@@ -2,8 +2,8 @@
 // AUTO-GENERATED from configs/system_1pod_lp6_256g.yaml (apex_sys_1pod_lp6_256g v51.0.0) — DO NOT EDIT
 // APEX-LLM v51 Full System Top:
 //   Pods        : 1x1 = 1 Pods (4 Total Tiles)
-//   DRAM Target : LPDDR5X_LP6 @ 256 GB/s
-//   NoC         : 2D_MESH_HIER / ASYMMETRIC_DUAL_PLANE (Pod-Link 512b x 2 planes)
+//   DRAM Target : LPDDR5X_LP6 @ 154 GB/s
+//   NoC         : 2D_MESH_HIER / ASYMMETRIC_DUAL_PLANE (Pod-Link 512b x 3 planes)
 // =============================================================================
 module apex_system_top_gen
   import apex_hybrid_cfg_pkg::*;
@@ -17,7 +17,7 @@ module apex_system_top_gen
 // TeraNoC Config Freedom, N-to-M Planes & Unified xDMA RoB/Deskew (Method A/B):
 //   pod_intra_arch=SYNC_XBAR | interpod_cdc_en=1 | remapper_en=1 (GroupSize=4, Interleaved=0)
 //   dram_remap=STRIPE_1KB (mode=3) | ILV_BIT=6 (64B) | NarrowOff=2 | DRAM_CH=4 (CH_BITS=2)
-//   N-to-M Planes : Ext U=2 <-> Int U=2 | xDMA UnifiedRoB=1(slots=16, mode=AUTO, NI_RRoB=0)
+//   N-to-M Planes : Ext U=3 <-> Int U=3 | xDMA UnifiedRoB=1(slots=16, mode=AUTO, NI_RRoB=0)
   parameter int unsigned APEX_POD_INTRA_SYNC_XBAR = 1,
   parameter int unsigned APEX_INTERPOD_CDC_EN     = 1,
   parameter int unsigned APEX_REMAPPER_EN         = 1,
@@ -27,8 +27,8 @@ module apex_system_top_gen
   parameter int unsigned APEX_ILV_BIT             = 6,
   parameter int unsigned APEX_NARROW_BYTE_OFF     = 2,
   parameter int unsigned APEX_DRAM_CH_BITS        = 2,
-  parameter int unsigned APEX_NOC_EXT_U_PLANES    = 2,
-  parameter int unsigned APEX_NOC_INT_U_PLANES    = 2,
+  parameter int unsigned APEX_NOC_EXT_U_PLANES    = 3,
+  parameter int unsigned APEX_NOC_INT_U_PLANES    = 3,
   parameter int unsigned APEX_XDMA_UNIFIED_ROB_EN = 1,
   parameter int unsigned APEX_XDMA_NI_RROB_EN     = 0,
   parameter int unsigned APEX_XDMA_ROB_SLOTS      = 16,
