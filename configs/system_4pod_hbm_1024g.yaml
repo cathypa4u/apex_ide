@@ -185,6 +185,10 @@ xdma:
   pipe_stage_recon: true
   split_scale_stream_enable: true
   dual_channel_rw_enable: true     # v42 Dual-Channel xDMA (Read Prefetch || KV Writeback)
+  unified_rob_enable: true         # v66 Method A: Single shared RoB+Deskew at xDMA ingress
+  ni_rrob_enable: false            # Keep FlooNoC Chimney RRoB=NoRoB (zero buffer duplication)
+  rob_slots: 32                    # Larger shared RoB/Deskew pool for 4-Pod HBM3E skew
+  deskew_mode: "AUTO"              # AUTO | BYPASS_1024B | TCDM_WR_THROUGH (Method B: 0B extra buf)
 
 # =============================================================================
 # v38 Standardized Macro-ISA, FU Socket Topology & Configurable Bypass Matrix
