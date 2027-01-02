@@ -58,18 +58,18 @@ noc:
     topology: "2D_MESH"
     wide_bits: 512
     narrow_bits: 32
-    u_planes: 1
+    u_planes: 2
     c_planes: 1
     virtual_channels: 2
-    steering_mode: "ASYMMETRIC_SPLIT"
+    steering_mode: "ADDR_INTERLEAVE"
   system_noc:
     topology: "2D_MESH_HIER"
     wide_bits: 512
     narrow_bits: 64
-    u_planes: 1
+    u_planes: 2
     c_planes: 1
     virtual_channels: 2
-    steering_mode: "ASYMMETRIC_SPLIT"
+    steering_mode: "ADDR_INTERLEAVE"
 
 upstream_ips:
   cv32e40x: true

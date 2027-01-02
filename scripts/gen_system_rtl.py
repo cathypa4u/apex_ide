@@ -186,11 +186,18 @@ def emit_pod_top_sv(cfg_path: str, proj: dict, pod_rows: int, pod_cols: int, noc
     remap_mode_id = int(ai.get("dram_addr_remap_mode_id", 3))
     dram_ch = max(1, int(ai.get("dram_channels", 4)))
     pod_arch = str(noc.get("pod_intra_arch", "SYNC_XBAR")).upper()
+    ext_u = max(1, int(noc.get("ext_u_planes", 2)))
+    int_u = max(1, int(noc.get("int_u_planes", ext_u)))
+    unified_rob_en = 1 if noc.get("xdma_unified_rob_en", True) else 0
+    ni_rrob_en = 1 if noc.get("xdma_ni_rrob_en", False) else 0
+    rob_slots = max(2, int(noc.get("xdma_rob_slots", 16)))
+    deskew_mode_id = int(noc.get("xdma_deskew_mode_id", 2))
     return f"""// =============================================================================
 // AUTO-GENERATED from {cfg_path} ({proj['name']} v{proj['version']}) — DO NOT EDIT
-// APEX-LLM v64 Pod Top: {pod_rows}x{pod_cols} = {n_tiles} Tiles
+// APEX-LLM v66 Pod Top: {pod_rows}x{pod_cols} = {n_tiles} Tiles
 //   Intra-Pod NoC  : {pod_arch} (DATA_W={noc['wide_bits']}b, Narrow={noc['narrow_bits']}b)
-//   Ext-NoC Bridge : Unified TeraNoC Boundary (CDC={cdc_en} + DRAM_Remap={remap_mode_id}, CH={dram_ch})
+//   Ext-NoC Bridge : TeraNoC Boundary (CDC={cdc_en}, DRAM_Remap={remap_mode_id}, CH={dram_ch}) + N-to-M ({ext_u}<->{int_u})
+//   xDMA Ingress   : UnifiedRoB={unified_rob_en} (slots={rob_slots}, mode={deskew_mode_id}, NI_RRoB={ni_rrob_en})
 //   (Identical external NoC contract for both SYNC_XBAR and FLOONOC_MESH!)
 // =============================================================================
 module apex_pod_top_gen
@@ -203,7 +210,11 @@ module apex_pod_top_gen
   parameter int unsigned DATA_W          = {noc['wide_bits']},
   parameter bit          INTERPOD_CDC_EN = 1'b{cdc_en},
   parameter int unsigned DRAM_REMAP_MODE = {remap_mode_id},
-  parameter int unsigned DRAM_NUM_CH     = {dram_ch}
+  parameter int unsigned DRAM_NUM_CH     = {dram_ch},
+  parameter int unsigned N_EXT_U_PLANES  = {ext_u},
+  parameter int unsigned M_INT_U_PLANES  = {int_u},
+  parameter bit          UNIFIED_ROB_EN  = 1'b{unified_rob_en},
+  parameter int unsigned ROB_SLOTS       = {rob_slots}
 )(
   input  logic                                    clk_i,
   input  logic                                    rst_ni,
@@ -258,6 +269,8 @@ module apex_pod_top_gen
   // Unified TeraNoC External Boundary (common to BOTH SYNC_XBAR & FLOONOC_MESH)
   //   1) Sync-Async GALS CDC links (`common_cells` `cdc_fifo_gray`)
   //   2) TeraNoC-style DRAM Channel Address Remapper (`apex_dram_addr_remapper`)
+  //   3) Scalable N-to-M Burst-Safe Plane Bridge (`apex_noc_n_to_m_bridge`)
+  //   4) Unified xDMA RoB+Deskew (`apex_xdma_unified_rob_deskew`, NI RRoB=NoRoB)
   // ---------------------------------------------------------------------------
   logic              wgt_cdc_valid, wgt_cdc_ready;
   logic [DATA_W-1:0] wgt_cdc_data;
@@ -312,6 +325,97 @@ module apex_pod_top_gen
     .ch_sel_o   ( pod_ext_dram_ch_sel        )
   );
 
+  // Scalable N-to-M Burst-Safe Plane Bridge (Ext U={ext_u} <-> Int U={int_u})
+  logic [N_EXT_U_PLANES-1:0]             n2m_ing_ext_vld, n2m_ing_ext_rdy;
+  logic [N_EXT_U_PLANES-1:0][DATA_W-1:0] n2m_ing_ext_data;
+  logic [M_INT_U_PLANES-1:0]             n2m_ing_int_vld, n2m_ing_int_rdy;
+  logic [M_INT_U_PLANES-1:0][DATA_W-1:0] n2m_ing_int_data;
+  logic [31:0]                           n2m_perf_ing, n2m_perf_egr, n2m_perf_rot, n2m_perf_conf;
+
+  always_comb begin
+    n2m_ing_ext_vld     = '0;
+    n2m_ing_ext_data    = '0;
+    n2m_ing_ext_vld[0]  = wgt_cdc_valid;
+    n2m_ing_ext_data[0] = wgt_cdc_data;
+  end
+  assign wgt_cdc_ready = n2m_ing_ext_rdy[0];
+
+  apex_noc_n_to_m_bridge #(
+    .N_EXT     ( N_EXT_U_PLANES ),
+    .M_INT     ( M_INT_U_PLANES ),
+    .DATA_W    ( DATA_W         ),
+    .META_W    ( 16             ),
+    .EN_ROTATE ( 1'b1           )
+  ) u_ext_n2m_bridge (
+    .clk_i               ( clk_i                                  ),
+    .rst_ni              ( rst_ni                                 ),
+    .ing_ext_valid_i     ( n2m_ing_ext_vld                        ),
+    .ing_ext_ready_o     ( n2m_ing_ext_rdy                        ),
+    .ing_ext_data_i      ( n2m_ing_ext_data                       ),
+    .ing_ext_meta_i      ( '0                                     ),
+    .ing_ext_last_i      ( {{N_EXT_U_PLANES{{1'b1}}}}             ),
+    .ing_int_valid_o     ( n2m_ing_int_vld                        ),
+    .ing_int_ready_i     ( n2m_ing_int_rdy                        ),
+    .ing_int_data_o      ( n2m_ing_int_data                       ),
+    .ing_int_meta_o      (                                        ),
+    .ing_int_last_o      (                                        ),
+    .egr_int_valid_i     ( '0                                     ),
+    .egr_int_ready_o     (                                        ),
+    .egr_int_data_i      ( '0                                     ),
+    .egr_int_meta_i      ( '0                                     ),
+    .egr_int_last_i      ( {{M_INT_U_PLANES{{1'b1}}}}             ),
+    .egr_ext_valid_o     (                                        ),
+    .egr_ext_ready_i     ( {{N_EXT_U_PLANES{{1'b1}}}}             ),
+    .egr_ext_data_o      (                                        ),
+    .egr_ext_meta_o      (                                        ),
+    .egr_ext_last_o      (                                        ),
+    .perf_ing_beats_o    ( n2m_perf_ing                           ),
+    .perf_egr_beats_o    ( n2m_perf_egr                           ),
+    .perf_rot_cnt_o      ( n2m_perf_rot                           ),
+    .perf_conflict_cnt_o ( n2m_perf_conf                          )
+  );
+
+  // Unified xDMA Ingress RoB + Multi-Plane Deskew (Method A: BYPASS_1024B / Method B: TCDM_WR_THROUGH)
+  logic                          xdma_rob_byp_vld, xdma_rob_desc_done;
+  logic [2*DATA_W-1:0]           xdma_rob_byp_data;
+  logic [M_INT_U_PLANES-1:0]     xdma_rob_wt_vld;
+  logic [M_INT_U_PLANES-1:0][31:0] xdma_rob_wt_addr;
+  logic [M_INT_U_PLANES-1:0][DATA_W-1:0] xdma_rob_wt_data;
+
+  apex_xdma_unified_rob_deskew #(
+    .N_PLANES   ( M_INT_U_PLANES ),
+    .DATA_W     ( DATA_W         ),
+    .ADDR_W     ( 32             ),
+    .ROB_SLOTS  ( ROB_SLOTS      ),
+    .OUT_CHUNKS ( 2              )
+  ) u_ext_xdma_rob_deskew (
+    .clk_i               ( clk_i                        ),
+    .rst_ni              ( rst_ni                       ),
+    .cfg_tcdm_wt_i       ( 1'b1                         ), // Default Method B: 0B TCDM Write-Through
+    .desc_start_i        ( 1'b0                         ),
+    .cfg_desc_beats_i    ( 32'd0                        ),
+    .desc_done_o         ( xdma_rob_desc_done           ),
+    .in_valid_i          ( n2m_ing_int_vld              ),
+    .in_ready_o          ( n2m_ing_int_rdy              ),
+    .in_slot_i           ( '0                           ),
+    .in_chunk_i          ( '0                           ),
+    .in_addr_i           ( '0                           ),
+    .in_data_i           ( n2m_ing_int_data             ),
+    .in_last_i           ( {{M_INT_U_PLANES{{1'b1}}}}   ),
+    .byp_valid_o         ( xdma_rob_byp_vld             ),
+    .byp_ready_i         ( 1'b1                         ),
+    .byp_data_o          ( xdma_rob_byp_data            ),
+    .byp_slot_o          (                              ),
+    .tcdm_wr_valid_o     ( xdma_rob_wt_vld              ),
+    .tcdm_wr_ready_i     ( {{M_INT_U_PLANES{{1'b1}}}}   ),
+    .tcdm_wr_addr_o      ( xdma_rob_wt_addr             ),
+    .tcdm_wr_data_o      ( xdma_rob_wt_data             ),
+    .perf_byp_beats_o    (                              ),
+    .perf_tcdm_wt_beats_o(                              ),
+    .perf_rob_ooo_hits_o (                              ),
+    .perf_desc_done_cnt_o(                              )
+  );
+
   // Cfg-Driven Intra-Pod Interconnect ({pod_arch})
   apex_noc_pod_gen #(
     .DATA_W ( DATA_W   ),
@@ -320,9 +424,9 @@ module apex_pod_top_gen
   ) u_pod_noc (
     .clk_i                  ( clk_i                  ),
     .rst_ni                 ( rst_ni                 ),
-    .wgt_inj_valid_i        ( wgt_cdc_valid          ),
-    .wgt_inj_ready_o        ( wgt_cdc_ready          ),
-    .wgt_inj_data_i         ( wgt_cdc_data           ),
+    .wgt_inj_valid_i        ( |xdma_rob_wt_vld       ),
+    .wgt_inj_ready_o        (                        ),
+    .wgt_inj_data_i         ( xdma_rob_wt_data[0]    ),
     .wgt_inj_bcast_i        ( wgt_inj_bcast_i        ),
     .wgt_inj_dst_x_i        ( wgt_inj_dst_x_i        ),
     .wgt_inj_dst_y_i        ( wgt_inj_dst_y_i        ),

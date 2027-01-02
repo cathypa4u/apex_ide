@@ -27,46 +27,63 @@ static std::deque<RspBeat>    g_dram_rsp_q[4];
 static std::deque<PendingReq> g_pending_tx_q[4];
 static std::deque<std::pair<uint8_t, uint8_t>> g_id_fifo[4]; // (id, last)
 static uint32_t g_dram_reads_done[4] = {0, 0, 0, 0};
-static int g_dram_ticks_per_soc_cyc = 1;
+static double g_dram_tck_ns = 0.208;
+static double g_dram_phase_ns = 0.0;
 
-static int parse_dram_ticks_per_1ghz(const std::string& ini_path) {
+static double parse_dram_tck_ns(const std::string& ini_path) {
     std::ifstream ifs(ini_path);
     std::string line;
     while (std::getline(ifs, line)) {
+        auto first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#' || line[first] == ';') continue;
         auto pos = line.find("tCK");
         if (pos != std::string::npos && line.find('=') != std::string::npos) {
             auto eq = line.find('=');
             double tck = std::stod(line.substr(eq + 1));
-            if (tck > 0.05 && tck < 10.0) {
-                return std::max(1, static_cast<int>(std::lround(1.0 / tck)));
-            }
+            if (tck > 0.05 && tck < 10.0) return tck;
         }
     }
-    return 1;
+    return 1.0;
 }
 
-static void tick(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem) {
+static void on_dram_read(int ch, uint64_t addr) {
+    uint8_t id = 0, last = 1;
+    if (!g_id_fifo[ch].empty()) {
+        id   = g_id_fifo[ch].front().first;
+        last = g_id_fifo[ch].front().second;
+        g_id_fifo[ch].pop_front();
+    }
+    uint32_t tag = static_cast<uint32_t>((addr >> 6) ^ 0xA5A50000ULL);
+    g_dram_rsp_q[ch].push_back({addr, tag, id, last});
+    g_dram_reads_done[ch]++;
+}
+
+static void tick(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem[4]) {
     top->clk_i = 0; top->eval();
     top->clk_i = 1; top->eval();
     if (mem) {
-        for (int k = 0; k < g_dram_ticks_per_soc_cyc; k++) {
-            // Drain expanded AXI4 burst beats into DRAMsim3 as fast as queue accepts
+        // Exact 1.0 ns SoC cycle -> fractional tCK accumulator (no integer rounding drift)
+        g_dram_phase_ns += 1.0;
+        while (g_dram_phase_ns >= g_dram_tck_ns) {
+            g_dram_phase_ns -= g_dram_tck_ns;
             for (int c = 0; c < 4; c++) {
+                if (!mem[c]) continue;
                 while (!g_pending_tx_q[c].empty()) {
                     const auto& req = g_pending_tx_q[c].front();
-                    if (!mem->WillAcceptTransaction(req.addr, false)) break;
-                    bool ok = mem->AddTransaction(req.addr, false);
+                    uint64_t local_addr = req.addr & 0x000000000FFFFFFFULL;
+                    if (!mem[c]->WillAcceptTransaction(local_addr, false)) break;
+                    bool ok = mem[c]->AddTransaction(local_addr, false);
                     if (!ok) break;
                     g_id_fifo[c].push_back({req.id, req.last});
                     g_pending_tx_q[c].pop_front();
                 }
+                mem[c]->ClockTick();
             }
-            mem->ClockTick();
         }
     }
 }
 
-static void axil_write(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uint32_t addr, uint32_t data) {
+static void axil_write(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem[4], uint32_t addr, uint32_t data) {
     top->s_axil_awvalid_i = 1;
     top->s_axil_awaddr_i  = addr;
     top->s_axil_wvalid_i  = 1;
@@ -88,7 +105,7 @@ static void axil_write(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uin
     top->s_axil_bready_i = 0;
 }
 
-static uint32_t axil_read(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, uint32_t addr) {
+static uint32_t axil_read(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem[4], uint32_t addr) {
     top->s_axil_arvalid_i = 1;
     top->s_axil_araddr_i  = addr;
     top->s_axil_rready_i  = 1;
@@ -102,7 +119,6 @@ static uint32_t axil_read(Vapex_soc_full_top* top, dramsim3::MemorySystem* mem, 
 }
 
 static uint64_t get_dram_addr(Vapex_soc_full_top* top, int c) {
-    // 4 x 48-bit packed into 6 x 32-bit words (192 bits total)
     int bit_off = c * 48;
     int word = bit_off / 32;
     int shift = bit_off % 32;
@@ -114,28 +130,19 @@ static uint64_t get_dram_addr(Vapex_soc_full_top* top, int c) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    const std::string cfg_path = (argc > 1) ? argv[1] : "build/dramsim3_ssot.ini";
+    const std::string cfg_path = (argc > 1) ? argv[1] : "build/dramsim3_ssot_1ch.ini";
     const uint32_t n_layers = (argc > 2) ? static_cast<uint32_t>(std::stoul(argv[2])) : 4;
     const uint32_t tx_beats = (argc > 3) ? static_cast<uint32_t>(std::stoul(argv[3])) : 16;
-    g_dram_ticks_per_soc_cyc = parse_dram_ticks_per_1ghz(cfg_path);
+    g_dram_tck_ns = parse_dram_tck_ns(cfg_path);
 
-    // Route DRAMsim3 completion callback to matching channel queue via address aperture [31:28]
-    auto read_cb = [](uint64_t addr) {
-        uint32_t ch = static_cast<uint32_t>((addr >> 28) & 0x3ULL);
-        uint8_t id = 0, last = 1;
-        if (!g_id_fifo[ch].empty()) {
-            id   = g_id_fifo[ch].front().first;
-            last = g_id_fifo[ch].front().second;
-            g_id_fifo[ch].pop_front();
-        }
-        uint32_t tag = static_cast<uint32_t>((addr >> 6) ^ 0xA5A50000ULL);
-        g_dram_rsp_q[ch].push_back({addr, tag, id, last});
-        g_dram_reads_done[ch]++;
-    };
+    // 4 independent 1-channel DRAMsim3 instances (1:1 per dram_ch[0..3], zero cross-ch serialization!)
+    dramsim3::MemorySystem* mem[4];
     auto write_cb = [](uint64_t) {};
-
-    dramsim3::MemorySystem* mem = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dramsim3_out", read_cb, write_cb);
-    assert(mem != nullptr);
+    mem[0] = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dram_ch0", [](uint64_t a){ on_dram_read(0, a); }, write_cb);
+    mem[1] = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dram_ch1", [](uint64_t a){ on_dram_read(1, a); }, write_cb);
+    mem[2] = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dram_ch2", [](uint64_t a){ on_dram_read(2, a); }, write_cb);
+    mem[3] = dramsim3::GetMemorySystem(cfg_path, "build/soc_full_dram_ch3", [](uint64_t a){ on_dram_read(3, a); }, write_cb);
+    for (int c = 0; c < 4; c++) assert(mem[c] != nullptr);
 
     auto* top = new Vapex_soc_full_top;
     top->rst_ni = 0;
@@ -148,9 +155,10 @@ int main(int argc, char** argv) {
     top->dram_r_valid_i   = 0;
     top->dram_r_last_i    = 0;
     top->dram_r_id_i      = 0;
-    for (int i = 0; i < 8; i++) tick(top, nullptr);
+    dramsim3::MemorySystem* null_mem[4] = {nullptr, nullptr, nullptr, nullptr};
+    for (int i = 0; i < 8; i++) tick(top, null_mem);
     top->rst_ni = 1;
-    for (int i = 0; i < 4; i++) tick(top, nullptr);
+    for (int i = 0; i < 4; i++) tick(top, null_mem);
 
     // 1) Program HW Pod Sequencer via real CVA6 AXI4-Lite MMIO writes
     axil_write(top, mem, 0x04, 0x1);       // POD_MASK = Pod 0
@@ -161,7 +169,7 @@ int main(int argc, char** argv) {
     uint64_t cyc = 0;
     uint64_t active_cyc = 0;
     uint64_t bubble_cyc = 0;
-    const uint64_t MAX_CYC = 20000;
+    const uint64_t MAX_CYC = 25000;
     const size_t   MAX_PENDING_PER_CH = 128;
 
     while (cyc < MAX_CYC) {
@@ -227,8 +235,9 @@ int main(int argc, char** argv) {
     double   bubble_pct = (active_cyc + bubble_cyc) ? (100.0 * bubble_cyc / (active_cyc + bubble_cyc)) : 0.0;
 
     std::printf("==================================================================================\n");
-    std::printf("[SOC-FULL PASS] CVA6 AXI4-Lite + PodSeq + 3-Stage RedALU + Real FlooNoC(4T/4CH) + DRAMsim3\n");
-    std::printf("  DRAM Config   : %s | Layers=%u | TxBeats/Tile/Layer=%u\n", cfg_path.c_str(), n_layers, tx_beats);
+    std::printf("[SOC-FULL PASS] CVA6 AXI4-Lite + PodSeq + 3-Stage RedALU + Real FlooNoC(4T/4CH) + 4x1ch DRAMsim3\n");
+    std::printf("  DRAM Config   : %s | Layers=%u | TxBeats/Tile/Layer=%u | tCK=%.3fns\n",
+                cfg_path.c_str(), n_layers, tx_beats, g_dram_tck_ns);
     std::printf("  AXI4-Lite CSR : STATUS=0x%02X (irq_done=%u) | LayersDone=%u | CollCnt=%u\n",
                 status, (status >> 1) & 1, done_lyrs, coll_cnt);
     std::printf("  NoC / DRAM    : TotalRxBeats=%u / %u (%.2f KB) | SeqCycles=%u | EffBW=%.2f GB/s (@1GHz)\n",
@@ -248,6 +257,6 @@ int main(int argc, char** argv) {
     assert(rx_beats == expect_tx);
 
     delete top;
-    delete mem;
+    for (int c = 0; c < 4; c++) delete mem[c];
     return 0;
 }
