@@ -122,11 +122,16 @@ def main():
         tf, uf = eval_llm(s, d, h, ffn, True)
         print(f"        {lbl:<30}: {tb:>9d} -> {tf:>9d} cyc ({(tb/tf-1)*100:+5.1f}%, GEMM util {ub:4.1f}%->{uf:4.1f}%)")
 
-    # 1B-2B Full-Layer GVSoC Performance Summary (v51 16x(4,32,8), physical DRAM in=64B/c, Fixed-Fast out=85.3B/c)
+    # 1B-2B Full-Layer GVSoC Performance Summary (capped by SSOT system.dram_bw_gbs / total_tiles)
     import math
+    sys_cfg_early = cfg.get("system", {})
+    pod_cfg_early = cfg.get("pod", {})
+    tot_tiles_early = max(1, int(sys_cfg_early.get("pod_rows", 1)) * int(sys_cfg_early.get("pod_cols", 1)) * int(pod_cfg_early.get("rows", 2)) * int(pod_cfg_early.get("cols", 2)))
+    sys_dram_gbs_early = float(sys_cfg_early.get("dram_bw_gbs", ext_bw_bytes_c * tot_tiles_early))
+    tile_dram_in_bc = min(float(ext_bw_bytes_c), sys_dram_gbs_early / float(tot_tiles_early))
     dec_arch = cfg.get("xdma", {}).get("decompressor_arch", "FIXED_FAST")
-    ff_out_bw = (ext_bw_bytes_c * 4.0 / 3.0) if dec_arch == "FIXED_FAST" else float(ext_bw_bytes_c)
-    print(f"[GVSOC] 1B-2B Full-Layer Performance (1-Tile {macs_c*2*freq_mhz/1e6:.2f} TOPS @ {freq_mhz} MHz, DRAM in={ext_bw_bytes_c}B/c, {dec_arch} out={ff_out_bw:.1f}B/c):")
+    ff_out_bw = (tile_dram_in_bc * 4.0 / 3.0) if dec_arch == "FIXED_FAST" else float(tile_dram_in_bc)
+    print(f"[GVSOC] 1B-2B Full-Layer Performance (1-Tile {macs_c*2*freq_mhz/1e6:.2f} TOPS @ {freq_mhz} MHz, DRAM in={tile_dram_in_bc:.1f}B/c/Tile [{sys_dram_gbs_early:.0f}GB/s Pod], {dec_arch} out={ff_out_bw:.1f}B/c):")
     print(f"        {'Model':<15} | {'Prefill(S=512) 1L':>17} | {'GEMM%':>6} | {'Eff TOPS':>8} | {'Decode(Ctx=2K) 1L':>17} | {'Tok/s (1T / 4T)':>19}")
     print("        " + "-" * 96)
     for name, layers, d, hq, hkv, ffn, sp, sc, bsz in [
@@ -138,8 +143,8 @@ def main():
         hd = d // hq
         d_kv = hkv * hd
         gc = lambda m, n, k: max(1, math.ceil((m * n * k) / macs_c))
-        # Physical DRAM/L2 input BW is strictly ext_bw_bytes_c (64 B/c); do NOT double-count decompressor ratio!
-        xc = lambda nb: max(1, math.ceil(nb / float(ext_bw_bytes_c)))
+        # Physical DRAM/L2 input BW per tile from SSOT (e.g. 153.6/4 = 38.4 B/c for LP6 4ch)
+        xc = lambda nb: max(1, math.ceil(nb / float(tile_dram_in_bc)))
         w_ratio = 3.76 if dec_arch == "FIXED_FAST" else 3.76
         w_qkv = 2 * (d * d + 2 * d * d_kv) / w_ratio
         w_o   = 2 * (d * d) / w_ratio

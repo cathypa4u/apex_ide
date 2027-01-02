@@ -33,7 +33,7 @@ system:
   pod_cols: 1
   dram_type: "LPDDR5X_LP6"
   dram_channels: 4
-  dram_bw_gbs: 256
+  dram_bw_gbs: 154                  # JEDEC JESD209-6 LPDDR6 4ch = 153.6 GB/s eff (38.4 GB/s/ch)
   host_cpu: "CV32E40X"
   pod_link_type: "ON_DIE_FLOONOC"
   d2d_latency_cyc: 12               # Inter-chiplet D2D one-way latency (cycles @ 1 GHz)

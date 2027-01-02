@@ -1,4 +1,4 @@
-// AUTO-GENERATED from configs/system_4pod_hbm_1024g.yaml (apex_sys_4pod_hbm_1024g v51.0.0) — DO NOT EDIT
+// AUTO-GENERATED from configs/system_1pod_lp6_256g.yaml (apex_sys_1pod_lp6_256g v51.0.0) — DO NOT EDIT
 package apex_hybrid_cfg_pkg;
 
   // System, Pod & Asymmetric Multi-Plane NoC
@@ -9,17 +9,17 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_POD_ROWS              = 2;
   localparam int unsigned APEX_POD_COLS              = 2;
   localparam int unsigned APEX_POD_TILES             = 4;
-  localparam int unsigned APEX_POD_DRAM_CHANNELS     = 1;
+  localparam int unsigned APEX_POD_DRAM_CHANNELS     = 4;
   localparam int unsigned APEX_POD_BW_GBS            = 256;
   localparam bit          APEX_POD_HW_SEQ_EN         = 1'b1;
   localparam bit          APEX_POD_COLL_OFFLOAD_EN   = 1'b1;
   localparam bit          APEX_POD_XDMA_MCAST_EN     = 1'b1;
-  localparam int unsigned APEX_SYS_POD_ROWS          = 2;
-  localparam int unsigned APEX_SYS_POD_COLS          = 2;
-  localparam int unsigned APEX_SYS_PODS              = 4;
-  localparam int unsigned APEX_SYS_TOTAL_TILES       = 16;
-  localparam int unsigned APEX_SYS_DRAM_BW_GBS       = 1024;
-  localparam bit          APEX_SYS_D2D_UCIE_EN       = 1'b1;
+  localparam int unsigned APEX_SYS_POD_ROWS          = 1;
+  localparam int unsigned APEX_SYS_POD_COLS          = 1;
+  localparam int unsigned APEX_SYS_PODS              = 1;
+  localparam int unsigned APEX_SYS_TOTAL_TILES       = 4;
+  localparam int unsigned APEX_SYS_DRAM_BW_GBS       = 154;
+  localparam bit          APEX_SYS_D2D_UCIE_EN       = 1'b0;
   localparam int unsigned APEX_SYS_D2D_LAT_CYC       = 12;
   localparam int unsigned APEX_SYS_D2D_BW_GBS        = 256;
   localparam int unsigned APEX_NOC_WIDE_BITS         = 512;
@@ -28,7 +28,7 @@ package apex_hybrid_cfg_pkg;
   localparam bit          APEX_NOC_WGT_MCAST_EN      = 1'b0;
   localparam bit          APEX_NOC_ACT_MCAST_EN      = 1'b1;
   localparam int unsigned APEX_NOC_POD_LINK_BITS     = 512;
-  localparam int unsigned APEX_NOC_PLANES_PER_EDGE   = 3;
+  localparam int unsigned APEX_NOC_PLANES_PER_EDGE   = 2;
   localparam int unsigned APEX_NOC_VCS               = 2;
   // Hierarchical TeraNoC-style Pod NoC & System NoC
   localparam int unsigned APEX_POD_NOC_WIDE_BITS     = 512;
@@ -43,7 +43,7 @@ package apex_hybrid_cfg_pkg;
   localparam int unsigned APEX_SYS_NOC_U_PLANES      = 2;
   localparam int unsigned APEX_SYS_NOC_C_PLANES      = 1;
   localparam int unsigned APEX_SYS_NOC_VCS           = 2;
-  localparam int unsigned APEX_SYS_NOC_STEER_MODE    = 2;
+  localparam int unsigned APEX_SYS_NOC_STEER_MODE    = 1;
   localparam int unsigned APEX_SYS_NOC_AGG_BW_GBS    = 192;
   localparam bit          APEX_PULP_CLUSTER_EN       = 1'b0;
   localparam bit          APEX_RVV_CC_EN      = 1'b1;

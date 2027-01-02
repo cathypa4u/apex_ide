@@ -99,9 +99,37 @@ def load_or_synth_weights(spec: dict, weights_path: str | None, seed: int = 2027
         p = pathlib.Path(weights_path)
         if not p.exists():
             raise FileNotFoundError(f"Checkpoint not found: {p}")
+        raw = {}
         if p.suffix == ".safetensors":
-            from safetensors.numpy import load_file
-            raw = load_file(str(p))
+            import json as _json, struct as _struct
+            with open(p, "rb") as _f:
+                hdr_len = _struct.unpack("<Q", _f.read(8))[0]
+                hdr = _json.loads(_f.read(hdr_len).decode("utf-8"))
+                data_base = 8 + hdr_len
+                cands = {
+                    "W_Q": ["W_Q", "model.layers.0.self_attn.q_proj.weight"],
+                    "W_K": ["W_K", "model.layers.0.self_attn.k_proj.weight"],
+                    "W_V": ["W_V", "model.layers.0.self_attn.v_proj.weight"],
+                    "W_O": ["W_O", "model.layers.0.self_attn.o_proj.weight"],
+                    "W_Gate": ["W_Gate", "model.layers.0.mlp.gate_proj.weight"],
+                    "W_Up": ["W_Up", "model.layers.0.mlp.up_proj.weight"],
+                    "W_Down": ["W_Down", "model.layers.0.mlp.down_proj.weight"],
+                }
+                needed = {c for lst in cands.values() for c in lst if c in hdr}
+                for k in needed:
+                    meta = hdr[k]
+                    s0, s1 = meta["data_offsets"]
+                    _f.seek(data_base + s0)
+                    buf = _f.read(s1 - s0)
+                    dt = meta["dtype"]
+                    shp = tuple(meta["shape"])
+                    if dt == "BF16":
+                        u16 = np.frombuffer(buf, dtype=np.uint16).reshape(shp)
+                        raw[k] = (u16.astype(np.uint32) << 16).view(np.float32)
+                    elif dt == "F16":
+                        raw[k] = np.frombuffer(buf, dtype=np.float16).reshape(shp).astype(np.float32)
+                    elif dt == "F32":
+                        raw[k] = np.frombuffer(buf, dtype=np.float32).reshape(shp).copy()
         else:
             data = np.load(str(p))
             raw = {k: data[k] for k in data.files}
@@ -420,17 +448,18 @@ def eval_model_profile(spec: dict, w_ratio: float, kv_ratio: float,
     }
 
 
-def gvsoc_v51_cycle_table(freq_mhz=1000, macs_c=16384, lanes=32, port_b_bytes_c=128):
+def gvsoc_v51_cycle_table(freq_mhz=1000, macs_c=16384, lanes=32, port_b_bytes_c=128, dram_in_bc=38.4):
     """
     Project 1B-2B full-layer GVSoC cycles on v51 16x(4,32,8) (32.77 TOPS/Tile @ 1 GHz).
-    Uses physical DRAM input BW = 64.0 B/c (no double-counting).
+    Uses physical DRAM input BW = dram_in_bc (38.4 B/c/Tile for 1-Pod LP6 4ch 153.6 GB/s).
     Compares BF16 Uncompressed vs Mixed-Balanced vs MXFP4+Tier1.
     """
     rows = []
     for key, s in MODELS.items():
-        bf16_b1 = eval_model_profile(s, 1.0, 1.0, is_bf16=True, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes)
-        mixed_bal = eval_model_profile(s, 3.30, 5.20, is_bf16=False, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes)
-        mxfp4_t1 = eval_model_profile(s, 3.76, 3.76, is_bf16=False, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes)
+        bf16_b1 = eval_model_profile(s, 1.0, 1.0, is_bf16=True, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes, dram_in_bc=dram_in_bc)
+        mixed_bal = eval_model_profile(s, 3.30, 5.20, is_bf16=False, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes, dram_in_bc=dram_in_bc)
+        mxfp4_t1 = eval_model_profile(s, 3.76, 3.76, is_bf16=False, freq_mhz=freq_mhz, macs_c=macs_c, lanes=lanes, dram_in_bc=dram_in_bc)
+        ff_out = round(dram_in_bc * 4.0 / 3.0, 1)
         rows.append({
             "model": s["name"],
             "layers": s["layers"],
@@ -440,8 +469,8 @@ def gvsoc_v51_cycle_table(freq_mhz=1000, macs_c=16384, lanes=32, port_b_bytes_c=
             "mxfp4_tier1": mxfp4_t1,
             "decode_speedup_mixed_vs_bf16": round(bf16_b1["decode_b1_cyc"] / mixed_bal["decode_b1_cyc"], 2),
             "decode_speedup_mxfp4_vs_bf16": round(bf16_b1["decode_b1_cyc"] / mxfp4_t1["decode_b1_cyc"], 2),
-            "xdma_internal_out_gbs_ff": 85.3,
-            "port_b_headroom_pct": round(100.0 * (port_b_bytes_c - 85.33) / port_b_bytes_c, 1),
+            "xdma_internal_out_gbs_ff": ff_out,
+            "port_b_headroom_pct": round(100.0 * (port_b_bytes_c - ff_out) / port_b_bytes_c, 1),
         })
     return rows
 
@@ -451,8 +480,10 @@ def main():
     ap.add_argument("--model", choices=list(MODELS.keys()), default="llama_3_2_1b")
     ap.add_argument("--weights", default=None, help="Optional real checkpoint (.safetensors or .npz)")
     ap.add_argument("--seq", type=int, default=64, help="Sequence length for full-dim accuracy check")
+    ap.add_argument("--dram-bw-gbs", type=float, default=153.6, help="Total Pod DRAM BW in GB/s (default: 153.6 for LP6 4ch)")
     ap.add_argument("--out", default="build/bench_1b2b_onnx_report.json")
     args = ap.parse_args()
+    tile_dram_bc = min(64.0, args.dram_bw_gbs / 4.0)
 
     spec = MODELS[args.model]
     onnx_p, mlir_p, hdr_p = export_onnx_and_compile_mlir(args.model, spec, args.seq)
@@ -465,7 +496,7 @@ def main():
     x_bf16 = to_bf16_f32(x_in)
 
     y_ref, _, _ = run_gqa_layer(x_bf16, weights, spec, "BF16", "BF16")
-    bf16_perf = eval_model_profile(spec, 1.0, 1.0, is_bf16=True)
+    bf16_perf = eval_model_profile(spec, 1.0, 1.0, is_bf16=True, dram_in_bc=tile_dram_bc)
 
     # Per-tensor Mixed-Type Weight presets
     MIXED_BALANCED = {
@@ -481,22 +512,22 @@ def main():
         "W_Down": "ZP_INT4_B64", "W_Gate": "MXFP4_PAL3B", "W_Up": "MXFP4_PAL3B",
     }
 
+    ff_out_gbs = round(tile_dram_bc * 4.0 / 3.0, 1)
     profiles = [
-        ("BF16 Baseline (Uncompressed)",                "BF16",             "BF16",           64.0, True),
-        ("W=MXFP8 + KV BF16",                           "MXFP8_E4M3",       "BF16",           85.3, False),
-        ("W=MXFP6 + KV Strict (ZP6/MXFP8)",             "MXFP6_E2M3",       "TIER1_STRICT",   85.3, False),
-        ("W=Mixed(Attn/Dn=MXFP6,G/U=ZP4)+KV Tier2",     MIXED_BALANCED,     "TIER2_PYRAMID",  85.3, False),
-        ("W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2",        MIXED_ATTN8_FFN4,   "TIER2_PYRAMID",  85.3, False),
-        ("W=Mixed(Attn=MXFP6,Dn=ZP4,G/U=Pal3)+KV T2",   MIXED_AGGRESSIVE,   "TIER2_PYRAMID",  85.3, False),
-        ("W=ZP_INT4(B64) + KV Tier1 (ZP4/MXFP4)",       "ZP_INT4_B64",      "TIER1_BALANCED", 64.0, False),
-        ("W=MXFP4 Dense + KV Tier1 (ZP4/MXFP4)",        "MXFP4_DENSE",      "TIER1_BALANCED", 64.0, False),
-        ("W=4b 3b-Palette + KV Tier1 (ZP4/MXFP4)",      "MXFP4_PAL3B",      "TIER1_BALANCED", 85.3, False),
+        ("BF16 Baseline (Uncompressed)",                "BF16",             "BF16",           tile_dram_bc, True),
+        ("W=MXFP8 + KV BF16",                           "MXFP8_E4M3",       "BF16",           ff_out_gbs,   False),
+        ("W=MXFP6 + KV Strict (ZP6/MXFP8)",             "MXFP6_E2M3",       "TIER1_STRICT",   ff_out_gbs,   False),
+        ("W=Mixed(Attn/Dn=MXFP6,G/U=ZP4)+KV Tier2",     MIXED_BALANCED,     "TIER2_PYRAMID",  ff_out_gbs,   False),
+        ("W=Mixed(Attn=MXFP8,FFN=ZP4)+KV Tier2",        MIXED_ATTN8_FFN4,   "TIER2_PYRAMID",  ff_out_gbs,   False),
+        ("W=ZP_INT4(B64) + KV Tier1 (ZP4/MXFP4)",       "ZP_INT4_B64",      "TIER1_BALANCED", tile_dram_bc, False),
+        ("W=MXFP4 Dense + KV Tier1 (ZP4/MXFP4)",        "MXFP4_DENSE",      "TIER1_BALANCED", tile_dram_bc, False),
+        ("W=4b 3b-Palette [HIGH-LOSS] + KV T1",         "MXFP4_PAL3B",      "TIER1_BALANCED", ff_out_gbs,   False),
     ]
 
     acc_results = []
     print("=" * 124)
     print(f" [APEX v51 BF16 vs MIXED-TYPE W/KV VERIFY] Model={spec['name']} (d={spec['d']}, hq={spec['hq']}, hkv={spec['hkv']}, ffn={spec['ffn']}, S={args.seq})")
-    print(f" Weight Source: {w_src} | Physical DRAM In: 64.0 GB/s/Tile | Fixed-Fast Out: 85.3 GB/s (< 128 GB/s Port B)")
+    print(f" Weight Source: {w_src} | Physical DRAM In: {tile_dram_bc:.1f} GB/s/Tile ({args.dram_bw_gbs:.1f} GB/s Pod) | Fixed-Fast Out: {ff_out_gbs:.1f} GB/s")
     print(f" Compiled: {onnx_p} -> {mlir_p} -> {hdr_p}")
     print("-" * 124)
     print(f"  {'Profile':<43} | {'W-C':>5} | {'KV-C':>5} | {'xOut':>6} | {'SQNR':>6} | {'CosSim':>8} | {'RMSE':>7} | {'Dec1T/4T(B1)':>13} | {'SpecB4(1T/4T)':>15} | {'vsBF16':>6}")
@@ -507,7 +538,7 @@ def main():
         sq = sqnr_db(y_ref, y_q) if not is_bf16 else float("inf")
         rmse = float(np.sqrt(np.mean((y_ref - y_q) ** 2))) if not is_bf16 else 0.0
         mae = float(np.max(np.abs(y_ref - y_q))) if not is_bf16 else 0.0
-        perf = eval_model_profile(spec, wr, kvr, is_bf16=is_bf16)
+        perf = eval_model_profile(spec, wr, kvr, is_bf16=is_bf16, dram_in_bc=tile_dram_bc)
         spd = bf16_perf["decode_b1_cyc"] / perf["decode_b1_cyc"]
         acc_results.append({
             "profile": lbl,
@@ -515,7 +546,7 @@ def main():
             "kv_mode": kvm,
             "w_ratio": round(wr, 2),
             "kv_ratio": round(kvr, 2),
-            "dram_in_bw_gbs": 64.0,
+            "dram_in_bw_gbs": tile_dram_bc,
             "xdma_internal_out_gbs": xout_bw,
             "sqnr_db": None if is_bf16 else round(sq, 2),
             "cos_sim": round(cs, 6),
@@ -530,9 +561,9 @@ def main():
             f"{perf['tps_1t_b1']:5.1f}/{perf['tps_4t_b1']:5.1f}  | {perf['tps_1t_b4_spec']:6.1f}/{perf['tps_4t_b4_spec']:6.1f} | {spd:5.2f}x"
         )
 
-    cyc_rows = gvsoc_v51_cycle_table()
+    cyc_rows = gvsoc_v51_cycle_table(dram_in_bc=tile_dram_bc)
     print("-" * 124)
-    print(" [APEX v51 GVSoC 1B-2B SCALING] 16x(4,32,8) = 32.77 TOPS/Tile (131.07T 4T Pod, DRAM In=64 GB/s, Fixed-Fast Out=85.3 GB/s)")
+    print(f" [APEX v51 GVSoC 1B-2B SCALING] 16x(4,32,8) = 32.77 TOPS/Tile ({args.dram_bw_gbs:.1f} GB/s Pod = {tile_dram_bc:.1f} GB/s/Tile, Fixed-Fast Out={ff_out_gbs:.1f} GB/s)")
     print(f"  {'Model':<15} | {'Prefill(S=512)':>14} | {'GEMM%':>6} | {'Eff T':>6} | {'BF16(B1)':>10} | {'MixBal(B1)':>10} | {'Gain':>5} | {'Tok/s 1T/4T (Mix)':>17} | {'SpecB4 1T/4T':>15}")
     print("  " + "-" * 120)
     for r in cyc_rows:

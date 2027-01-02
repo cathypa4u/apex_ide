@@ -12,7 +12,7 @@
   "total_tops": 131.07,
   "total_l1_mb": 4.0,
   "dram_type": "LPDDR5X_LP6",
-  "dram_bw_gbs": 256,
+  "dram_bw_gbs": 154,
   "noc": {
     "topology": "2D_MESH_HIER",
     "arch": "ASYMMETRIC_DUAL_PLANE",

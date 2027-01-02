@@ -19,7 +19,7 @@
     "num_pods": 1,
     "total_tiles": 4,
     "dram_type": "LPDDR5X_LP6",
-    "dram_bw_gbs": 256,
+    "dram_bw_gbs": 154,
     "host_cpu": "CV32E40X",
     "pod_link_type": "ON_DIE_FLOONOC",
     "d2d_latency_cyc": 12,
@@ -40,21 +40,21 @@
       "topology": "2D_MESH",
       "wide_bits": 512,
       "narrow_bits": 32,
-      "u_planes": 1,
+      "u_planes": 2,
       "c_planes": 1,
       "virtual_channels": 2,
-      "steering_mode": "ASYMMETRIC_SPLIT",
-      "agg_bw_gbs": 128
+      "steering_mode": "ADDR_INTERLEAVE",
+      "agg_bw_gbs": 192
     },
     "system_noc": {
       "topology": "2D_MESH_HIER",
       "wide_bits": 512,
       "narrow_bits": 64,
-      "u_planes": 1,
+      "u_planes": 2,
       "c_planes": 1,
       "virtual_channels": 2,
-      "steering_mode": "ASYMMETRIC_SPLIT",
-      "agg_bw_gbs": 128
+      "steering_mode": "ADDR_INTERLEAVE",
+      "agg_bw_gbs": 192
     }
   },
   "upstream_ips": {

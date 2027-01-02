@@ -256,6 +256,7 @@ int main(int argc, char** argv) {
     assert(coll_cnt == n_layers);
     assert(rx_beats == expect_tx);
 
+    mem[0]->PrintStats();
     delete top;
     for (int c = 0; c < 4; c++) delete mem[c];
     return 0;
