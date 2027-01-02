@@ -42,7 +42,7 @@ FMT_META: dict[str, dict[str, Any]] = {
     "MXFP4_6_HYB":   {"id": 2,  "bits": 4.65,"blk": 32, "ratio": 3.28, "xout_gbs": 68.3, "lossy_codec": False},
     "ZP_INT4_B64":   {"id": 4,  "bits": 4,   "blk": 64, "ratio": 3.76, "xout_gbs": 64.0, "lossy_codec": False},
     "MXFP6_E2M3":    {"id": 2,  "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
-    "ZP_INT6":       {"id": 11, "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": False},
+    "ZP_INT6":       {"id": 11, "bits": 6,   "blk": 32, "ratio": 2.46, "xout_gbs": 85.3, "lossy_codec": False},
     "MXFP8_EXPIDX":  {"id": 3,  "bits": 6,   "blk": 32, "ratio": 2.56, "xout_gbs": 85.3, "lossy_codec": True},
     "MXFP8_E4M3":    {"id": 8,  "bits": 8,   "blk": 32, "ratio": 1.94, "xout_gbs": 64.0, "lossy_codec": False},
     "BF16_EXPIDX":   {"id": 9,  "bits": 12,  "blk": 1,  "ratio": 1.33, "xout_gbs": 85.3, "lossy_codec": True},

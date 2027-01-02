@@ -37,11 +37,12 @@ public:
     ApexMmio(vp::ComponentConf &config) : vp::Component(config) {
         in.set_req_meth(&ApexMmio::req);
         new_slave_port("input", &in);
+        new_master_port("out", &out);
         reset_all();
     }
 
     ~ApexMmio() override {
-        if (!telemetry_printed && (gemm_active_total > 0 || regs[0x3010 >> 2] != 0)) {
+        if (!telemetry_printed && (gemm_active_total > 0 || regs[0x3010 >> 2] != 0 || phases[1].total_cyc > 0)) {
             print_telemetry(last_cyc);
         }
     }
@@ -63,6 +64,7 @@ public:
 private:
     static constexpr int MAX_PHASES = 24;
     vp::IoSlave in;
+    vp::IoMaster out;
     uint32_t regs[0x1000];
     uint64_t gemm_mac_start    = 0;
     uint64_t gemm_mac_end      = 0;
@@ -182,7 +184,11 @@ private:
             std::printf("----------------------------------------------------------------------------------------------\n");
             std::printf("  Phase                      | Total | MAC %%  | Busy %% | Overlp |  Bubble (%%)  | CKG Save\n");
             std::printf("  ---------------------------+-------+--------+--------+--------+--------------+---------\n");
-            if (phases[11].total_cyc > 0) {
+            if (regs[0x3004 >> 2] == 0xA0420002U) {
+                print_phase_row("ONNX Naive MLIR",         phases[1]);
+                print_phase_row("v42 Full-Opt Prefill",    phases[2]);
+                print_phase_row("v42 Decode M=4+W2/W3",    phases[3]);
+            } else if (phases[11].total_cyc > 0) {
                 // 20-Phase Multi-Format Matrix Mode (5 Formats x Prefill/Decode x v30/v31)
                 static const char* kLabels[21] = {
                     "",
@@ -320,6 +326,69 @@ private:
         }
         else if (off == 0x3038) {
             cur_phase = val;
+        }
+        else if (off == 0x3044) {
+            // v38/v42 APEX-CMD Ring Kick: fetch n_cmds x 32B descriptors from DMEM/TCDM
+            uint32_t ring_base = regs[0x3040 >> 2];
+            uint32_t n_cmds    = val;
+            uint64_t ring_end  = now;
+            for (uint32_t i = 0; i < n_cmds && i < 256U; ++i) {
+                uint32_t w[8] = {0};
+                vp::IoReq rd;
+                rd.set_addr(ring_base + i * 32U);
+                rd.set_size(32);
+                rd.set_is_write(false);
+                rd.set_data(reinterpret_cast<uint8_t *>(w));
+                out.req(&rd);
+
+                uint32_t hdr       = w[0];
+                uint32_t dims_mnk  = w[5];
+                uint32_t fu_id     = hdr & 0xFU;
+                uint32_t wait_mask = (hdr >> 8) & 0xFU;
+                uint32_t flags     = (hdr >> 20) & 0xFFFU;
+                uint32_t m_dim     = (dims_mnk >> 20) & 0xFFFU;
+                uint32_t n_dim     = (dims_mnk >>  8) & 0xFFFU;
+                uint32_t k_sl      =  dims_mnk        & 0xFFU;
+                uint32_t beats     = m_dim;
+
+                if (fu_id == 0U) {
+                    // APEX_FU_GEMM: 16x(4,32,8) -> 16384 MACs/c
+                    uint32_t k_elem = std::max(1U, k_sl) * 32U;
+                    uint64_t ops = uint64_t(std::max(1U, m_dim)) * uint64_t(std::max(1U, n_dim)) * uint64_t(k_elem);
+                    uint32_t mac_cyc = std::max(4U, uint32_t((ops + 16383ULL) / 16384ULL));
+                    uint64_t start = resolve_wait_mask(wait_mask, std::max(now, gemm_done_cyc));
+                    bool byp_b = ((flags >> 2) & 0x3U) == 1U;
+                    uint32_t cold = (byp_b || (start <= gemm_done_cyc + 2U && gemm_done_cyc > 0U)) ? 0U : 2U;
+                    gemm_mac_start  = start + cold;
+                    gemm_mac_end    = gemm_mac_start + mac_cyc;
+                    gemm_done_cyc   = gemm_mac_end;
+                    gemm_drain_done = std::max(gemm_drain_done, gemm_done_cyc + 4U);
+                    gemm_active_total += mac_cyc;
+                    if (cur_phase >= 1 && cur_phase < MAX_PHASES) {
+                        phases[cur_phase].gemm_mac_cyc += mac_cyc;
+                    }
+                    ring_end = std::max(ring_end, gemm_drain_done);
+                } else if (fu_id == 1U) {
+                    // APEX_FU_XDMA: LP6 4ch = 38.4 GB/s/Tile (64B beat -> ~1.67 cyc/beat)
+                    uint32_t x_cyc = std::max(1U, (std::max(1U, beats) * 640U + 383U) / 384U);
+                    uint64_t start = resolve_wait_mask(wait_mask, std::max(now, xdma_done_cyc));
+                    xdma_done_cyc = start + x_cyc;
+                    ring_end = std::max(ring_end, xdma_done_cyc);
+                } else if (fu_id == 2U) {
+                    // APEX_FU_VPU_SSR
+                    uint32_t v_cyc = std::max(1U, beats);
+                    uint64_t start = resolve_wait_mask(wait_mask, std::max(now, ssr_done_cyc));
+                    ssr_done_cyc = start + v_cyc;
+                    ring_end = std::max(ring_end, ssr_done_cyc);
+                } else if (fu_id == 3U) {
+                    // APEX_FU_RVV_CC
+                    uint32_t r_cyc = std::max(1U, beats);
+                    uint64_t start = resolve_wait_mask(wait_mask, std::max(now, rvv_cc_done_cyc));
+                    rvv_cc_done_cyc = start + r_cyc;
+                    ring_end = std::max(ring_end, rvv_cc_done_cyc);
+                }
+            }
+            (void)ring_end;
         }
         else if (off == 0x3004) {
             if (!telemetry_printed) print_telemetry(now);

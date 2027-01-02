@@ -13,8 +13,9 @@ class ApexSoc(st.Component):
     def __init__(self, parent, name, parser):
         super().__init__(parent, name)
 
-        parser.add_argument("--isa", dest="isa", type=str, default="rv32imc",
-                            help="RISC-V ISA string (default: %(default)s)")
+        if not any("--isa" in a.option_strings for a in parser._actions):
+            parser.add_argument("--isa", dest="isa", type=str, default="rv32imc",
+                                help="RISC-V ISA string (default: %(default)s)")
         [args, _] = parser.parse_known_args()
         binary = os.environ.get("APEX_ELF", "build/fw_mh_bench.elf")
 
@@ -35,6 +36,7 @@ class ApexSoc(st.Component):
             if not os.path.exists(mmio_src):
                 mmio_src = os.path.abspath("gvsoc/models/apex_mmio_model.cpp")
             mmio.add_sources([mmio_src])
+            self.bind(mmio, "out", ico, "input")
         else:
             mmio = memory.Memory(self, "mmio", size=0x4000)    # 16 KiB MMIO/Mailbox @ 0x0010_0000
 
